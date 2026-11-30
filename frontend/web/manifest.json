@@ -1,0 +1,11 @@
+{
+    "name": "Go + Flutter Dashboard",
+    "short_name": "GoFlutter",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#2563EB",
+    "theme_color": "#2563EB",
+    "description": "Fullstack Login & Dashboard App mit Golang und Flutter",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false
+}

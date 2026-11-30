@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+
+FROM ghcr.io/cirruslabs/flutter:stable AS builder
+
+ARG API_BASE_URL=http://10.0.2.2:8082/api
+
+WORKDIR /app
+
+COPY pubspec.yaml ./
+RUN flutter pub get
+
+COPY . .
+
+# Stellt sicher, dass Gradle Wrapper-Dateien vorhanden sind, falls lokal nicht generiert
+RUN if [ ! -f android/gradlew ]; then \
+      flutter create --platforms=android --org com.example /tmp/scaffold && \
+      cp /tmp/scaffold/android/gradlew android/gradlew && \
+      cp /tmp/scaffold/android/gradlew.bat android/gradlew.bat && \
+      mkdir -p android/gradle/wrapper && \
+      cp /tmp/scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar && \
+      chmod +x android/gradlew && \
+      rm -rf /tmp/scaffold; \
+    fi
+
+RUN flutter build apk --release --dart-define=API_BASE_URL=${API_BASE_URL}
+
+FROM scratch AS export
+COPY --from=builder /app/build/app/outputs/flutter-apk/app-release.apk /app-release.apk

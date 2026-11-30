@@ -1,0 +1,10 @@
+.env
+dist/
+backend/bin/
+backend/*.exe
+frontend/build/
+frontend/.dart_tool/
+frontend/.flutter-plugins*
+frontend/android/local.properties
+frontend/android/.gradle/
+.DS_Store

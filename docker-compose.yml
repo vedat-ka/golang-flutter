@@ -1,0 +1,110 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: goflutter-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-appuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-apppassword}
+      POSTGRES_DB: ${POSTGRES_DB:-appdb}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-appuser} -d ${POSTGRES_DB:-appdb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Internes Core-Backend (nur über Web-BFF & Mobile-BFF erreichbar)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: goflutter-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      DATABASE_URL: postgres://${POSTGRES_USER:-appuser}:${POSTGRES_PASSWORD:-apppassword}@postgres:5432/${POSTGRES_DB:-appdb}?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:-super-secret-jwt-key-bitte-in-produktion-aendern}
+      JWT_EXPIRY_HOURS: ${JWT_EXPIRY_HOURS:-24}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Web-BFF: Verwaltet JWT serverseitig & nutzt HttpOnly Session-Cookies für Flutter Web
+  web-bff:
+    build:
+      context: ./bff/web
+      dockerfile: Dockerfile
+    container_name: goflutter-web-bff
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      PORT: 8081
+      CORE_BACKEND_URL: http://backend:8080
+      DATABASE_URL: postgres://${POSTGRES_USER:-appuser}:${POSTGRES_PASSWORD:-apppassword}@postgres:5432/${POSTGRES_DB:-appdb}?sslmode=disable
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SESSION_EXPIRY_HOURS: ${JWT_EXPIRY_HOURS:-24}
+      CORS_ORIGINS: ${WEB_CORS_ORIGINS:-http://localhost:3000}
+    ports:
+      - "${WEB_BFF_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Mobile-BFF: Optimierter Endpunkt mit Bearer-Token für Flutter Android
+  mobile-bff:
+    build:
+      context: ./bff/mobile
+      dockerfile: Dockerfile
+    container_name: goflutter-mobile-bff
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      PORT: 8082
+      CORE_BACKEND_URL: http://backend:8080
+    ports:
+      - "${MOBILE_BFF_PORT:-8082}:8082"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        API_BASE_URL: /api
+    container_name: goflutter-frontend
+    restart: unless-stopped
+    depends_on:
+      web-bff:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+
+volumes:
+  postgres_data:
