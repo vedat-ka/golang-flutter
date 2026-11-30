@@ -104,8 +104,8 @@ class _AuthScreenState extends State<AuthScreen> {
             child: Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 24,
+                  horizontal: 5,
+                  vertical: 20,
                 ),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
@@ -113,8 +113,8 @@ class _AuthScreenState extends State<AuthScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       _MobileHeader(theme: theme),
-                      const SizedBox(height: 24),
-                      _buildFormCard(theme),
+                      const SizedBox(height: 20),
+                      _buildFormCard(theme, compact: true),
                     ],
                   ),
                 ),
@@ -126,11 +126,12 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  Widget _buildFormCard(ThemeData theme) {
+  Widget _buildFormCard(ThemeData theme, {bool compact = false}) {
     final busy = widget.authController.isBusy;
     final error = widget.authController.error;
 
     return Card(
+      margin: EdgeInsets.zero,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
@@ -139,7 +140,7 @@ class _AuthScreenState extends State<AuthScreen> {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(28),
+        padding: EdgeInsets.all(compact ? 18 : 28),
         child: Form(
           key: _formKey,
           child: Column(

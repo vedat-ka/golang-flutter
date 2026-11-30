@@ -159,12 +159,15 @@ class _OverviewViewState extends State<OverviewView> {
 
     final stats = _data?.stats ?? [];
     final activities = _data?.activities ?? [];
+    final isCompact = MediaQuery.sizeOf(context).width < 600;
 
     return RefreshIndicator(
       onRefresh: _loadDashboard,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(24),
+        padding: isCompact
+            ? const EdgeInsets.symmetric(horizontal: 5, vertical: 12)
+            : const EdgeInsets.all(24),
         children: [
           _WelcomeBanner(
             name: user?.name ?? 'Benutzer',
@@ -173,7 +176,7 @@ class _OverviewViewState extends State<OverviewView> {
             onRefresh: _loadDashboard,
             loading: _loading,
           ),
-          const SizedBox(height: 24),
+          SizedBox(height: isCompact ? 12 : 24),
           LayoutBuilder(
             builder: (context, constraints) {
               final crossAxisCount = constraints.maxWidth >= 1000
@@ -181,13 +184,14 @@ class _OverviewViewState extends State<OverviewView> {
                   : constraints.maxWidth >= 600
                       ? 2
                       : 1;
+              final spacing = isCompact ? 10.0 : 16.0;
               final cardWidth =
-                  (constraints.maxWidth - (crossAxisCount - 1) * 16) /
+                  (constraints.maxWidth - (crossAxisCount - 1) * spacing) /
                       crossAxisCount;
 
               return Wrap(
-                spacing: 16,
-                runSpacing: 16,
+                spacing: spacing,
+                runSpacing: spacing,
                 children: [
                   for (final stat in stats)
                     SizedBox(
@@ -201,7 +205,7 @@ class _OverviewViewState extends State<OverviewView> {
               );
             },
           ),
-          const SizedBox(height: 24),
+          SizedBox(height: isCompact ? 12 : 24),
           LayoutBuilder(
             builder: (context, constraints) {
               final sideBySide = constraints.maxWidth >= 860;
@@ -223,9 +227,10 @@ class _OverviewViewState extends State<OverviewView> {
                 );
               }
               return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   activityCard,
-                  const SizedBox(height: 16),
+                  SizedBox(height: isCompact ? 12 : 16),
                   quickActionsCard,
                 ],
               );
@@ -319,6 +324,7 @@ class _StatCard extends StatelessWidget {
     final cs = theme.colorScheme;
 
     return Card(
+      margin: EdgeInsets.zero,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
@@ -393,6 +399,7 @@ class _ActivitiesCard extends StatelessWidget {
     final cs = theme.colorScheme;
 
     return Card(
+      margin: EdgeInsets.zero,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
@@ -470,6 +477,7 @@ class _QuickActionsCard extends StatelessWidget {
     final cs = theme.colorScheme;
 
     return Card(
+      margin: EdgeInsets.zero,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),

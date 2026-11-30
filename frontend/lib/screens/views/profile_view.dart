@@ -281,11 +281,16 @@ class _ProfileViewState extends State<ProfileView> {
         final hasAvatar = displayedBytes != null && displayedBytes.isNotEmpty;
         final completion = user?.profileCompletion ?? 0.0;
 
+        final isCompact = MediaQuery.sizeOf(context).width < 600;
+        final cardPadding = isCompact ? 16.0 : 24.0;
+
         return RefreshIndicator(
           onRefresh: () => _refreshProfile(silent: false),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(24),
+            padding: isCompact
+                ? const EdgeInsets.symmetric(horizontal: 5, vertical: 12)
+                : const EdgeInsets.all(24),
             children: [
               if (_refreshing) ...[
                 const LinearProgressIndicator(minHeight: 3),
@@ -299,6 +304,7 @@ class _ProfileViewState extends State<ProfileView> {
                   children: [
                     // Karte 1: Profilbild & Fortschritt
                     Card(
+                      margin: EdgeInsets.zero,
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(20),
@@ -307,7 +313,7 @@ class _ProfileViewState extends State<ProfileView> {
                         ),
                       ),
                       child: Padding(
-                        padding: const EdgeInsets.all(24),
+                        padding: EdgeInsets.all(cardPadding),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -489,6 +495,7 @@ class _ProfileViewState extends State<ProfileView> {
 
                     // Karte 2: Persönliche Daten zum Ausfüllen
                     Card(
+                      margin: EdgeInsets.zero,
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(20),
@@ -497,7 +504,7 @@ class _ProfileViewState extends State<ProfileView> {
                         ),
                       ),
                       child: Padding(
-                        padding: const EdgeInsets.all(24),
+                        padding: EdgeInsets.all(cardPadding),
                         child: Form(
                           key: _formKey,
                           child: Column(
@@ -692,6 +699,7 @@ class _ProfileViewState extends State<ProfileView> {
 
                     // Karte 3: Kontoinformationen
                     Card(
+                      margin: EdgeInsets.zero,
                       elevation: 0,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(20),
@@ -700,7 +708,7 @@ class _ProfileViewState extends State<ProfileView> {
                         ),
                       ),
                       child: Padding(
-                        padding: const EdgeInsets.all(20),
+                        padding: EdgeInsets.all(isCompact ? 16 : 20),
                         child: Column(
                           children: [
                             _InfoRow(

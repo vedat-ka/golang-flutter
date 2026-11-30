@@ -239,11 +239,15 @@ class _ProjectsViewState extends State<ProjectsView> {
       return matchesFilter && matchesSearch;
     }).toList();
 
+    final isCompact = MediaQuery.sizeOf(context).width < 600;
+
     return RefreshIndicator(
       onRefresh: _loadProjects,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(24),
+        padding: isCompact
+            ? const EdgeInsets.symmetric(horizontal: 5, vertical: 12)
+            : const EdgeInsets.all(24),
         children: [
           Wrap(
             spacing: 12,
@@ -252,12 +256,12 @@ class _ProjectsViewState extends State<ProjectsView> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Wrap(
-                spacing: 12,
-                runSpacing: 12,
+                spacing: 8,
+                runSpacing: 10,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SizedBox(
-                    width: 280,
+                    width: isCompact ? double.infinity : 280,
                     child: TextField(
                       decoration: InputDecoration(
                         hintText: 'Eigene Projekte durchsuchen...',
@@ -292,9 +296,10 @@ class _ProjectsViewState extends State<ProjectsView> {
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          SizedBox(height: isCompact ? 14 : 20),
           if (_projects.isEmpty)
             Card(
+              margin: EdgeInsets.zero,
               elevation: 0,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
@@ -303,7 +308,7 @@ class _ProjectsViewState extends State<ProjectsView> {
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(36),
+                padding: EdgeInsets.all(isCompact ? 20 : 36),
                 child: Column(
                   children: [
                     Icon(
@@ -339,9 +344,10 @@ class _ProjectsViewState extends State<ProjectsView> {
             )
           else if (filtered.isEmpty)
             Card(
+              margin: EdgeInsets.zero,
               elevation: 0,
               child: Padding(
-                padding: const EdgeInsets.all(32),
+                padding: EdgeInsets.all(isCompact ? 20 : 32),
                 child: Center(
                   child: Text(
                     'Keine Projekte für diese Auswahl gefunden.',
@@ -355,6 +361,7 @@ class _ProjectsViewState extends State<ProjectsView> {
           else
             for (final project in filtered) ...[
               Card(
+                margin: EdgeInsets.zero,
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
@@ -363,7 +370,7 @@ class _ProjectsViewState extends State<ProjectsView> {
                   ),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.all(isCompact ? 16 : 20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
