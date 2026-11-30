@@ -96,6 +96,10 @@ func main() {
 	mux.HandleFunc("GET /api/auth/me", bff.handleProtectedProxy("/api/auth/me", false))
 	mux.HandleFunc("PUT /api/auth/me", bff.handleProtectedProxy("/api/auth/me", false))
 	mux.HandleFunc("GET /api/dashboard", bff.handleProtectedProxy("/api/dashboard", true))
+	mux.HandleFunc("GET /api/projects", bff.handleProtectedProxy("", false))
+	mux.HandleFunc("POST /api/projects", bff.handleProtectedProxy("", false))
+	mux.HandleFunc("PUT /api/projects/{id}", bff.handleProtectedProxy("", false))
+	mux.HandleFunc("DELETE /api/projects/{id}", bff.handleProtectedProxy("", false))
 
 	handler := logMiddleware(corsMiddleware(cfg.CORSOrigins)(mux))
 
@@ -213,6 +217,21 @@ func (b *WebBFF) handleAuthCookie(corePath string) http.HandlerFunc {
 			return
 		}
 
+		// Falls im Browser noch eine alte Session eines anderen Kontos aktiv war, sauber widerrufen
+		if oldCookie, cErr := r.Cookie(sessionCookieName); cErr == nil && strings.TrimSpace(oldCookie.Value) != "" {
+			var oldAccessToken string
+			if qErr := b.pool.QueryRow(
+				r.Context(),
+				`UPDATE web_bff_sessions
+				 SET revoked_at = NOW()
+				 WHERE session_id = $1 AND revoked_at IS NULL
+				 RETURNING access_token`,
+				oldCookie.Value,
+			).Scan(&oldAccessToken); qErr == nil && oldAccessToken != "" {
+				_, _, _ = b.forwardToCore(r.Context(), http.MethodPost, "/api/auth/logout", nil, oldAccessToken, r.UserAgent())
+			}
+		}
+
 		var payload map[string]any
 		if err := json.Unmarshal(respBody, &payload); err != nil {
 			writeError(w, http.StatusBadGateway, "Ungültige Antwort vom Core-Backend")
@@ -252,6 +271,7 @@ func (b *WebBFF) handleAuthCookie(corePath string) http.HandlerFunc {
 		delete(payload, "token")
 		payload["auth_mode"] = "httponly-cookie"
 
+		setNoStoreHeaders(w, "Cookie")
 		b.setSessionCookie(w, sessionID, expiresAt)
 		writeJSON(w, status, payload)
 	}
@@ -275,12 +295,15 @@ func (b *WebBFF) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	setNoStoreHeaders(w, "Cookie")
 	b.clearSessionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "abgemeldet"})
 }
 
 func (b *WebBFF) handleProtectedProxy(corePath string, enrichDashboard bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		setNoStoreHeaders(w, "Cookie")
+
 		accessToken, sessionID, ok := b.resolveSessionToken(r)
 		if !ok {
 			b.clearSessionCookie(w)
@@ -298,7 +321,12 @@ func (b *WebBFF) handleProtectedProxy(corePath string, enrichDashboard bool) htt
 			}
 		}
 
-		status, respBody, err := b.forwardToCore(r.Context(), r.Method, corePath, body, accessToken, r.UserAgent())
+		targetPath := corePath
+		if targetPath == "" {
+			targetPath = r.URL.Path
+		}
+
+		status, respBody, err := b.forwardToCore(r.Context(), r.Method, targetPath, body, accessToken, r.UserAgent())
 		if err != nil {
 			writeError(w, http.StatusBadGateway, "Core-Backend nicht erreichbar")
 			return
@@ -448,6 +476,14 @@ func writeRawJSON(w http.ResponseWriter, status int, raw []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write(raw)
+}
+
+func setNoStoreHeaders(w http.ResponseWriter, vary string) {
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, private")
+	w.Header().Set("Pragma", "no-cache")
+	if vary != "" {
+		w.Header().Add("Vary", vary)
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {

@@ -63,8 +63,30 @@ type ActivityItem struct {
 	Status    string `json:"status"`
 }
 
+type Project struct {
+	ID          int64     `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Status      string    `json:"status"`
+	Progress    float64   `json:"progress"`
+	Platform    string    `json:"platform"`
+	OpenTasks   int       `json:"open_tasks"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type ProjectRequest struct {
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	Status      string  `json:"status"`
+	Progress    float64 `json:"progress"`
+	Platform    string  `json:"platform"`
+	OpenTasks   int     `json:"open_tasks"`
+}
+
 type DashboardResponse struct {
-	User       User            `json:"user"`
-	Stats      []DashboardStat `json:"stats"`
-	Activities []ActivityItem  `json:"activities"`
+	TenantEmail string          `json:"tenant_email"`
+	User        User            `json:"user"`
+	Stats       []DashboardStat `json:"stats"`
+	Activities  []ActivityItem  `json:"activities"`
 }

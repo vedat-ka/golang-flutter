@@ -22,15 +22,31 @@ class _OverviewViewState extends State<OverviewView> {
   DashboardData? _data;
   bool _loading = true;
   String? _error;
+  String? _loadedTenantKey;
 
   @override
   void initState() {
     super.initState();
+    _loadedTenantKey = widget.authController.tenantKey;
     _loadDashboard();
+  }
+
+  @override
+  void didUpdateWidget(covariant OverviewView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final currentTenant = widget.authController.tenantKey;
+    if (currentTenant != _loadedTenantKey) {
+      _loadedTenantKey = currentTenant;
+      _data = null;
+      _error = null;
+      _loadDashboard();
+    }
   }
 
   Future<void> _loadDashboard() async {
     if (!widget.authController.isAuthenticated) return;
+    final requestTenantKey = widget.authController.tenantKey;
+    final expectedUserId = widget.authController.user?.id;
 
     setState(() {
       _loading = true;
@@ -42,11 +58,17 @@ class _OverviewViewState extends State<OverviewView> {
         token: widget.authController.token,
       );
       if (!mounted) return;
+      // Verhindert, dass eine verspätete Antwort eines vorherigen Mandanten angezeigt wird
+      if (widget.authController.tenantKey != requestTenantKey ||
+          (expectedUserId != null && data.user.id != expectedUserId)) {
+        return;
+      }
       setState(() {
         _data = data;
         _loading = false;
       });
     } on ApiException catch (e) {
+      if (widget.authController.tenantKey != requestTenantKey) return;
       if (e.statusCode == 401) {
         await widget.authController.logout();
         return;
@@ -123,6 +145,7 @@ class _OverviewViewState extends State<OverviewView> {
         children: [
           _WelcomeBanner(
             name: user?.name ?? 'Benutzer',
+            email: user?.email ?? '',
             role: user?.role ?? 'Mitglied',
             onRefresh: _loadDashboard,
             loading: _loading,
@@ -193,12 +216,14 @@ class _OverviewViewState extends State<OverviewView> {
 
 class _WelcomeBanner extends StatelessWidget {
   final String name;
+  final String email;
   final String role;
   final VoidCallback onRefresh;
   final bool loading;
 
   const _WelcomeBanner({
     required this.name,
+    required this.email,
     required this.role,
     required this.onRefresh,
     required this.loading,
@@ -233,7 +258,7 @@ class _WelcomeBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Rolle: $role · Live-Daten vom Golang-Backend über Docker.',
+                  'Workspace: $email · Rolle: $role · Mandantenisolierte Live-Daten.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: cs.onPrimaryContainer.withValues(alpha: 0.85),
                   ),

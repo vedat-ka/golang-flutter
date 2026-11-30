@@ -98,24 +98,34 @@ class _DashboardShellState extends State<DashboardShell> {
   }
 
   Widget _buildActiveView() {
+    final tenantKey = widget.authController.tenantKey ?? 'anonymous';
     switch (_selectedIndex) {
       case 0:
         return OverviewView(
+          key: ValueKey('overview-$tenantKey'),
           authController: widget.authController,
           onNavigate: widget.onSelectIndex,
         );
       case 1:
-        return const ProjectsView();
+        return ProjectsView(
+          key: ValueKey('projects-$tenantKey'),
+          authController: widget.authController,
+        );
       case 2:
-        return ProfileView(authController: widget.authController);
+        return ProfileView(
+          key: ValueKey('profile-$tenantKey'),
+          authController: widget.authController,
+        );
       case 3:
         return SettingsView(
+          key: ValueKey('settings-$tenantKey'),
           authController: widget.authController,
           themeController: widget.themeController,
           onLogout: _confirmLogout,
         );
       default:
         return OverviewView(
+          key: ValueKey('overview-$tenantKey'),
           authController: widget.authController,
           onNavigate: widget.onSelectIndex,
         );

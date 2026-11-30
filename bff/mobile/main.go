@@ -38,6 +38,10 @@ func main() {
 	mux.HandleFunc("GET /api/auth/me", bff.proxy("/api/auth/me", false))
 	mux.HandleFunc("PUT /api/auth/me", bff.proxy("/api/auth/me", false))
 	mux.HandleFunc("GET /api/dashboard", bff.proxy("/api/dashboard", true))
+	mux.HandleFunc("GET /api/projects", bff.proxy("", false))
+	mux.HandleFunc("POST /api/projects", bff.proxy("", false))
+	mux.HandleFunc("PUT /api/projects/{id}", bff.proxy("", false))
+	mux.HandleFunc("DELETE /api/projects/{id}", bff.proxy("", false))
 
 	server := &http.Server{
 		Addr:              ":" + bff.port,
@@ -91,6 +95,10 @@ func (b *MobileBFF) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (b *MobileBFF) proxy(corePath string, compactDashboard bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, private")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Add("Vary", "Authorization")
+
 		var body []byte
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
 			defer r.Body.Close()
@@ -107,7 +115,12 @@ func (b *MobileBFF) proxy(corePath string, compactDashboard bool) http.HandlerFu
 			reader = bytes.NewReader(body)
 		}
 
-		req, err := http.NewRequestWithContext(r.Context(), r.Method, b.coreBackendURL+corePath, reader)
+		targetPath := corePath
+		if targetPath == "" {
+			targetPath = r.URL.Path
+		}
+
+		req, err := http.NewRequestWithContext(r.Context(), r.Method, b.coreBackendURL+targetPath, reader)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "Weiterleitung fehlgeschlagen")
 			return

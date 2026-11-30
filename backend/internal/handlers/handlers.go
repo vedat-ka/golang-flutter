@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/mail"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,6 +132,14 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.recordActivity(
+		r.Context(),
+		user.ID,
+		"Konto registriert",
+		fmt.Sprintf("Eigener Workspace für %s wurde erstellt", user.Email),
+		"success",
+	)
+
 	writeJSON(w, http.StatusCreated, models.AuthResponse{
 		Token: token,
 		User:  user,
@@ -204,6 +215,14 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Sitzung konnte nicht in PostgreSQL gespeichert werden")
 		return
 	}
+
+	h.recordActivity(
+		r.Context(),
+		user.ID,
+		"Erfolgreiche Anmeldung",
+		fmt.Sprintf("%s über PostgreSQL verifiziert & angemeldet", user.Email),
+		"success",
+	)
 
 	writeJSON(w, http.StatusOK, models.AuthResponse{
 		Token: token,
@@ -318,6 +337,14 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.recordActivity(
+		r.Context(),
+		userID,
+		"Benutzerdaten aktualisiert",
+		fmt.Sprintf("Profil von %s wurde in PostgreSQL gespeichert", user.Email),
+		"info",
+	)
+
 	writeJSON(w, http.StatusOK, user)
 }
 
@@ -334,76 +361,369 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var totalUsers int64
-	_ = h.pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM users`).Scan(&totalUsers)
+	var totalProjects int64
+	var activeProjects int64
+	var completedProjects int64
+	var openTasks int64
+	_ = h.pool.QueryRow(
+		r.Context(),
+		`SELECT
+			COUNT(*),
+			COUNT(*) FILTER (WHERE status = 'Aktiv'),
+			COUNT(*) FILTER (WHERE status = 'Abgeschlossen'),
+			COALESCE(SUM(open_tasks) FILTER (WHERE status <> 'Abgeschlossen'), 0)
+		 FROM projects
+		 WHERE user_id = $1`,
+		user.ID,
+	).Scan(&totalProjects, &activeProjects, &completedProjects, &openTasks)
 
 	var activeSessions int64
 	_ = h.pool.QueryRow(
 		r.Context(),
-		`SELECT COUNT(*) FROM user_sessions WHERE revoked_at IS NULL AND expires_at > NOW()`,
+		`SELECT COUNT(*)
+		 FROM user_sessions
+		 WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()`,
+		user.ID,
 	).Scan(&activeSessions)
 
+	profilePercent := computeProfileCompletionPercent(user)
+
+	activities := make([]models.ActivityItem, 0, 10)
+	rows, err := h.pool.Query(
+		r.Context(),
+		`SELECT id, title, subtitle, status, created_at
+		 FROM user_activities
+		 WHERE user_id = $1
+		 ORDER BY created_at DESC, id DESC
+		 LIMIT 10`,
+		user.ID,
+	)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var title, subtitle, status string
+			var createdAt time.Time
+			if scanErr := rows.Scan(&id, &title, &subtitle, &status, &createdAt); scanErr == nil {
+				activities = append(activities, models.ActivityItem{
+					ID:        fmt.Sprintf("act-%d", id),
+					Title:     title,
+					Subtitle:  subtitle,
+					Timestamp: formatRelativeTime(createdAt),
+					Status:    status,
+				})
+			}
+		}
+	}
+
+	projectSummary := "Keine Projekte"
+	if totalProjects > 0 {
+		projectSummary = fmt.Sprintf("%d aktiv · %d fertig", activeProjects, completedProjects)
+	}
+
+	taskSummary := "Alles erledigt"
+	if openTasks > 0 {
+		taskSummary = fmt.Sprintf("In %d Projekt(en)", totalProjects-completedProjects)
+	}
+
 	response := models.DashboardResponse{
-		User: user,
+		TenantEmail: user.Email,
+		User:        user,
 		Stats: []models.DashboardStat{
 			{
-				Label:  "Registrierte Nutzer",
-				Value:  fmt.Sprintf("%d", totalUsers),
-				Change: "PostgreSQL live",
-				Icon:   "people",
-			},
-			{
-				Label:  "Angemeldete Sitzungen",
-				Value:  fmt.Sprintf("%d", activeSessions),
-				Change: "DB-verifiziert",
-				Icon:   "check",
-			},
-			{
-				Label:  "Aktive Projekte",
-				Value:  "6",
-				Change: "+2 diese Woche",
+				Label:  "Meine Projekte",
+				Value:  fmt.Sprintf("%d", totalProjects),
+				Change: projectSummary,
 				Icon:   "folder",
 			},
 			{
 				Label:  "Offene Aufgaben",
-				Value:  "14",
-				Change: "4 heute fällig",
+				Value:  fmt.Sprintf("%d", openTasks),
+				Change: taskSummary,
 				Icon:   "task",
 			},
-		},
-		Activities: []models.ActivityItem{
 			{
-				ID:        "act-1",
-				Title:     "Erfolgreiche Anmeldung",
-				Subtitle:  fmt.Sprintf("%s über PostgreSQL verifiziert & angemeldet", user.Name),
-				Timestamp: "Gerade eben",
-				Status:    "success",
+				Label:  "Eigene Sitzungen",
+				Value:  fmt.Sprintf("%d", activeSessions),
+				Change: "Nur dein Konto",
+				Icon:   "check",
 			},
 			{
-				ID:        "act-2",
-				Title:     "PostgreSQL-Sitzung aktiv",
-				Subtitle:  "Token-Hash in user_sessions gespeichert und bei jedem Request geprüft",
-				Timestamp: "Aktiv",
-				Status:    "success",
-			},
-			{
-				ID:        "act-3",
-				Title:     "Docker-Stack verbunden",
-				Subtitle:  "Go-Backend, PostgreSQL 16 und Flutter-Web laufen im Compose-Netzwerk",
-				Timestamp: "Heute",
-				Status:    "info",
-			},
-			{
-				ID:        "act-4",
-				Title:     "Mobile & Web Synchronisierung",
-				Subtitle:  "API bereit für Flutter Web & Android Clients",
-				Timestamp: "Heute",
-				Status:    "info",
+				Label:  "Profilstatus",
+				Value:  fmt.Sprintf("%d%%", profilePercent),
+				Change: user.Role,
+				Icon:   "people",
 			},
 		},
+		Activities: activities,
 	}
 
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Nicht autorisiert")
+		return
+	}
+
+	rows, err := h.pool.Query(
+		r.Context(),
+		`SELECT id, name, description, status, progress, platform, open_tasks, created_at, updated_at
+		 FROM projects
+		 WHERE user_id = $1
+		 ORDER BY updated_at DESC, id DESC`,
+		userID,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Projekte konnten nicht geladen werden")
+		return
+	}
+	defer rows.Close()
+
+	projects := make([]models.Project, 0)
+	for rows.Next() {
+		var p models.Project
+		if err := rows.Scan(
+			&p.ID, &p.Name, &p.Description, &p.Status,
+			&p.Progress, &p.Platform, &p.OpenTasks, &p.CreatedAt, &p.UpdatedAt,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "Projektdaten konnten nicht gelesen werden")
+			return
+		}
+		projects = append(projects, p)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"projects": projects,
+	})
+}
+
+func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Nicht autorisiert")
+		return
+	}
+
+	var req models.ProjectRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "Ungültiges JSON-Format")
+		return
+	}
+
+	normalized, errMsg := validateProjectRequest(req)
+	if errMsg != "" {
+		writeError(w, http.StatusBadRequest, errMsg)
+		return
+	}
+
+	var p models.Project
+	err := h.pool.QueryRow(
+		r.Context(),
+		`INSERT INTO projects (user_id, name, description, status, progress, platform, open_tasks)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 RETURNING id, name, description, status, progress, platform, open_tasks, created_at, updated_at`,
+		userID, normalized.Name, normalized.Description, normalized.Status,
+		normalized.Progress, normalized.Platform, normalized.OpenTasks,
+	).Scan(
+		&p.ID, &p.Name, &p.Description, &p.Status,
+		&p.Progress, &p.Platform, &p.OpenTasks, &p.CreatedAt, &p.UpdatedAt,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Projekt konnte nicht erstellt werden")
+		return
+	}
+
+	h.recordActivity(
+		r.Context(),
+		userID,
+		"Projekt erstellt",
+		fmt.Sprintf("„%s“ (%s) wurde angelegt", p.Name, p.Status),
+		"success",
+	)
+
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Nicht autorisiert")
+		return
+	}
+
+	projectID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		writeError(w, http.StatusBadRequest, "Ungültige Projekt-ID")
+		return
+	}
+
+	var req models.ProjectRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "Ungültiges JSON-Format")
+		return
+	}
+
+	normalized, errMsg := validateProjectRequest(req)
+	if errMsg != "" {
+		writeError(w, http.StatusBadRequest, errMsg)
+		return
+	}
+
+	var p models.Project
+	err = h.pool.QueryRow(
+		r.Context(),
+		`UPDATE projects
+		 SET name = $1, description = $2, status = $3, progress = $4,
+		     platform = $5, open_tasks = $6, updated_at = NOW()
+		 WHERE id = $7 AND user_id = $8
+		 RETURNING id, name, description, status, progress, platform, open_tasks, created_at, updated_at`,
+		normalized.Name, normalized.Description, normalized.Status, normalized.Progress,
+		normalized.Platform, normalized.OpenTasks, projectID, userID,
+	).Scan(
+		&p.ID, &p.Name, &p.Description, &p.Status,
+		&p.Progress, &p.Platform, &p.OpenTasks, &p.CreatedAt, &p.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "Projekt nicht gefunden")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "Projekt konnte nicht aktualisiert werden")
+		return
+	}
+
+	h.recordActivity(
+		r.Context(),
+		userID,
+		"Projekt aktualisiert",
+		fmt.Sprintf("„%s“ – %s (%d%%)", p.Name, p.Status, int(math.Round(p.Progress*100))),
+		"info",
+	)
+
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Nicht autorisiert")
+		return
+	}
+
+	projectID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || projectID <= 0 {
+		writeError(w, http.StatusBadRequest, "Ungültige Projekt-ID")
+		return
+	}
+
+	var deletedName string
+	err = h.pool.QueryRow(
+		r.Context(),
+		`DELETE FROM projects WHERE id = $1 AND user_id = $2 RETURNING name`,
+		projectID, userID,
+	).Scan(&deletedName)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "Projekt nicht gefunden")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "Projekt konnte nicht gelöscht werden")
+		return
+	}
+
+	h.recordActivity(
+		r.Context(),
+		userID,
+		"Projekt gelöscht",
+		fmt.Sprintf("„%s“ wurde aus deinem Workspace entfernt", deletedName),
+		"info",
+	)
+
+	writeJSON(w, http.StatusOK, map[string]string{"status": "gelöscht"})
+}
+
+func validateProjectRequest(req models.ProjectRequest) (models.ProjectRequest, string) {
+	req.Name = strings.TrimSpace(req.Name)
+	req.Description = strings.TrimSpace(req.Description)
+	req.Status = strings.TrimSpace(req.Status)
+	req.Platform = strings.TrimSpace(req.Platform)
+
+	if len(req.Name) < 2 {
+		return req, "Der Projektname muss mindestens 2 Zeichen lang sein"
+	}
+	if len(req.Name) > 120 {
+		return req, "Der Projektname darf maximal 120 Zeichen lang sein"
+	}
+	switch req.Status {
+	case "", "Aktiv":
+		req.Status = "Aktiv"
+	case "Abgeschlossen", "Geplant":
+	default:
+		return req, "Ungültiger Projektstatus (erlaubt: Aktiv, Abgeschlossen, Geplant)"
+	}
+	if req.Platform == "" {
+		req.Platform = "Web & Android"
+	}
+	if req.Progress < 0 {
+		req.Progress = 0
+	} else if req.Progress > 1 {
+		req.Progress = 1
+	}
+	if req.Status == "Abgeschlossen" {
+		req.Progress = 1.0
+		req.OpenTasks = 0
+	}
+	if req.OpenTasks < 0 {
+		req.OpenTasks = 0
+	}
+	return req, ""
+}
+
+func (h *Handler) recordActivity(ctx context.Context, userID int64, title, subtitle, status string) {
+	_, _ = h.pool.Exec(
+		ctx,
+		`INSERT INTO user_activities (user_id, title, subtitle, status)
+		 VALUES ($1, $2, $3, $4)`,
+		userID, title, subtitle, status,
+	)
+}
+
+func computeProfileCompletionPercent(u models.User) int {
+	fields := []string{
+		u.Name,
+		u.AvatarData,
+		u.Phone,
+		u.BirthDate,
+		u.Company,
+		u.Address,
+		u.PostalCode,
+		u.City,
+		u.Bio,
+	}
+	filled := 0
+	for _, f := range fields {
+		if strings.TrimSpace(f) != "" {
+			filled++
+		}
+	}
+	return int(math.Round(float64(filled) / float64(len(fields)) * 100))
+}
+
+func formatRelativeTime(ts time.Time) string {
+	d := time.Since(ts)
+	if d < time.Minute {
+		return "Gerade eben"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("vor %d Min.", int(d.Minutes()))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("vor %d Std.", int(d.Hours()))
+	}
+	return ts.Local().Format("02.01.2006")
 }
 
 func (h *Handler) createSession(r *http.Request, userID int64, token string, expiresAt time.Time) error {

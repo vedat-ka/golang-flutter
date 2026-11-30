@@ -20,6 +20,8 @@ class AuthController extends ChangeNotifier {
 
   String? get token => _token;
   User? get user => _user;
+  String? get tenantKey =>
+      _user != null ? '${_user!.id}:${_user!.email.toLowerCase()}' : null;
   bool get isInitializing => _initializing;
   bool get isBusy => _busy;
   bool get isAuthenticated => _user != null;
@@ -60,6 +62,7 @@ class AuthController extends ChangeNotifier {
   }) async {
     _setBusy(true);
     try {
+      await _clearSession();
       final auth = await api.login(email: email, password: password);
       await _saveSession(auth.token, auth.user);
       return true;
@@ -78,6 +81,7 @@ class AuthController extends ChangeNotifier {
   }) async {
     _setBusy(true);
     try {
+      await _clearSession();
       final auth = await api.register(
         name: name,
         email: email,

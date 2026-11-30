@@ -17,6 +17,7 @@ type contextKey string
 
 const (
 	UserIDKey    contextKey = "user_id"
+	UserEmailKey contextKey = "user_email"
 	TokenHashKey contextKey = "token_hash"
 )
 
@@ -87,11 +88,12 @@ func Auth(tokens *auth.TokenManager, pool *pgxpool.Pool) func(http.Handler) http
 					FROM user_sessions s
 					JOIN users u ON u.id = s.user_id
 					WHERE s.user_id = $1
-					  AND s.token_hash = $2
+					  AND LOWER(u.email) = LOWER($2)
+					  AND s.token_hash = $3
 					  AND s.revoked_at IS NULL
 					  AND s.expires_at > NOW()
 				)`,
-				claims.UserID, tokenHash,
+				claims.UserID, claims.Email, tokenHash,
 			).Scan(&active)
 			if err != nil {
 				writeJSONError(w, http.StatusInternalServerError, "Sitzung konnte nicht in PostgreSQL geprüft werden")
@@ -102,7 +104,13 @@ func Auth(tokens *auth.TokenManager, pool *pgxpool.Pool) func(http.Handler) http
 				return
 			}
 
+			// Verhindert Caching von mandantenbezogenen Antworten in Browsern/Proxies
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, private")
+			w.Header().Set("Pragma", "no-cache")
+			w.Header().Add("Vary", "Authorization")
+
 			ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
+			ctx = context.WithValue(ctx, UserEmailKey, strings.ToLower(strings.TrimSpace(claims.Email)))
 			ctx = context.WithValue(ctx, TokenHashKey, tokenHash)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -112,6 +120,11 @@ func Auth(tokens *auth.TokenManager, pool *pgxpool.Pool) func(http.Handler) http
 func UserIDFromContext(ctx context.Context) (int64, bool) {
 	id, ok := ctx.Value(UserIDKey).(int64)
 	return id, ok
+}
+
+func UserEmailFromContext(ctx context.Context) (string, bool) {
+	email, ok := ctx.Value(UserEmailKey).(string)
+	return email, ok
 }
 
 func TokenHashFromContext(ctx context.Context) (string, bool) {

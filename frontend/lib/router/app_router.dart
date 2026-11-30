@@ -121,6 +121,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
 
   int _selectedIndex = 0;
   bool _wasAuthenticated = false;
+  String? _lastTenantKey;
 
   AppRouterDelegate({
     required this.authController,
@@ -128,6 +129,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     required this.routeInformationProvider,
   }) {
     _wasAuthenticated = authController.isAuthenticated;
+    _lastTenantKey = authController.tenantKey;
     authController.addListener(_handleAuthChanged);
   }
 
@@ -139,11 +141,12 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
 
   void _handleAuthChanged() {
     final nowAuthenticated = authController.isAuthenticated;
-    if (nowAuthenticated != _wasAuthenticated) {
+    final currentTenantKey = authController.tenantKey;
+    if (nowAuthenticated != _wasAuthenticated ||
+        currentTenantKey != _lastTenantKey) {
       _wasAuthenticated = nowAuthenticated;
-      if (!nowAuthenticated) {
-        _selectedIndex = 0;
-      }
+      _lastTenantKey = currentTenantKey;
+      _selectedIndex = 0;
       // Login <-> Dashboard immer per replaceState, nie auf /login stapeln
       routeInformationProvider.markReplaceNext();
     }
@@ -232,8 +235,9 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
           )
         else
           MaterialPage<void>(
-            key: const ValueKey('dashboard'),
+            key: ValueKey('dashboard-${authController.tenantKey}'),
             child: DashboardShell(
+              key: ValueKey('shell-${authController.tenantKey}'),
               authController: authController,
               themeController: themeController,
               selectedIndex: _selectedIndex,

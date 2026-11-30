@@ -30,6 +30,7 @@ class ApiService {
     final headers = <String, String>{
       'Content-Type': 'application/json; charset=utf-8',
       'Accept': 'application/json',
+      'Cache-Control': 'no-cache',
     };
     if (!ApiConfig.usesCookieAuth && token != null && token.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';
@@ -137,6 +138,85 @@ class ApiService {
       ),
     );
     return DashboardData.fromJson(_decodeMap(response));
+  }
+
+  Future<List<ProjectItem>> fetchProjects({String? token}) async {
+    final response = await _send(
+      () => _client.get(
+        _uri('/projects'),
+        headers: _headers(token: token),
+      ),
+    );
+    final map = _decodeMap(response);
+    final rawList = map['projects'] as List<dynamic>? ?? [];
+    return rawList
+        .map((e) => ProjectItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ProjectItem> createProject({
+    String? token,
+    required String name,
+    String description = '',
+    String status = 'Aktiv',
+    double progress = 0.0,
+    String platform = 'Web & Android',
+    int openTasks = 0,
+  }) async {
+    final response = await _send(
+      () => _client.post(
+        _uri('/projects'),
+        headers: _headers(token: token),
+        body: jsonEncode({
+          'name': name,
+          'description': description,
+          'status': status,
+          'progress': progress,
+          'platform': platform,
+          'open_tasks': openTasks,
+        }),
+      ),
+    );
+    return ProjectItem.fromJson(_decodeMap(response));
+  }
+
+  Future<ProjectItem> updateProject({
+    String? token,
+    required int id,
+    required String name,
+    String description = '',
+    String status = 'Aktiv',
+    double progress = 0.0,
+    String platform = 'Web & Android',
+    int openTasks = 0,
+  }) async {
+    final response = await _send(
+      () => _client.put(
+        _uri('/projects/$id'),
+        headers: _headers(token: token),
+        body: jsonEncode({
+          'name': name,
+          'description': description,
+          'status': status,
+          'progress': progress,
+          'platform': platform,
+          'open_tasks': openTasks,
+        }),
+      ),
+    );
+    return ProjectItem.fromJson(_decodeMap(response));
+  }
+
+  Future<void> deleteProject({
+    String? token,
+    required int id,
+  }) async {
+    await _send(
+      () => _client.delete(
+        _uri('/projects/$id'),
+        headers: _headers(token: token),
+      ),
+    );
   }
 
   Future<bool> checkHealth() async {

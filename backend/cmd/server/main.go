@@ -44,6 +44,10 @@ func main() {
 	mux.Handle("GET /api/auth/me", authMiddleware(http.HandlerFunc(h.Me)))
 	mux.Handle("PUT /api/auth/me", authMiddleware(http.HandlerFunc(h.UpdateProfile)))
 	mux.Handle("GET /api/dashboard", authMiddleware(http.HandlerFunc(h.Dashboard)))
+	mux.Handle("GET /api/projects", authMiddleware(http.HandlerFunc(h.ListProjects)))
+	mux.Handle("POST /api/projects", authMiddleware(http.HandlerFunc(h.CreateProject)))
+	mux.Handle("PUT /api/projects/{id}", authMiddleware(http.HandlerFunc(h.UpdateProject)))
+	mux.Handle("DELETE /api/projects/{id}", authMiddleware(http.HandlerFunc(h.DeleteProject)))
 
 	handler := middleware.Logger(middleware.CORS(cfg.CORSOrigins)(mux))
 

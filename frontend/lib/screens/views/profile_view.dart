@@ -450,6 +450,7 @@ class _ProfileViewState extends State<ProfileView> {
                                           },
                                         ),
                                         second: TextFormField(
+                                          key: ValueKey('email-${user?.email}'),
                                           initialValue: user?.email ?? '',
                                           enabled: false,
                                           decoration: const InputDecoration(
