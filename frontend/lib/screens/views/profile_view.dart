@@ -60,6 +60,41 @@ class _ProfileViewState extends State<ProfileView> {
     super.dispose();
   }
 
+  void _syncControllersFromUser() {
+    final user = widget.authController.user;
+    _nameController.text = user?.name ?? '';
+    _phoneController.text = user?.phone ?? '';
+    _birthDateController.text = user?.birthDate ?? '';
+    _companyController.text = user?.company ?? '';
+    _addressController.text = user?.address ?? '';
+    _postalCodeController.text = user?.postalCode ?? '';
+    _cityController.text = user?.city ?? '';
+    _bioController.text = user?.bio ?? '';
+  }
+
+  Future<void> _refreshProfile() async {
+    final success = await widget.authController.refreshUser();
+    if (!mounted) return;
+
+    if (success) {
+      setState(() {
+        _syncControllersFromUser();
+        _avatarChanged = false;
+        _pendingAvatarBytes = null;
+        _pendingAvatarDataUrl = null;
+      });
+    } else if (widget.authController.isAuthenticated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.authController.error ??
+                'Benutzerdaten konnten nicht aktualisiert werden',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _pickImage(ImageSource source) async {
     setState(() => _pickingImage = true);
     try {
@@ -196,9 +231,12 @@ class _ProfileViewState extends State<ProfileView> {
         final hasAvatar = displayedBytes != null && displayedBytes.isNotEmpty;
         final completion = user?.profileCompletion ?? 0.0;
 
-        return ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
+        return RefreshIndicator(
+          onRefresh: _refreshProfile,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(24),
+            children: [
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 780),
@@ -640,6 +678,7 @@ class _ProfileViewState extends State<ProfileView> {
               ),
             ),
           ],
+        ),
         );
       },
     );

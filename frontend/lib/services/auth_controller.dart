@@ -97,6 +97,30 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  Future<bool> refreshUser() async {
+    if (!isAuthenticated) return false;
+    final expectedTenantKey = tenantKey;
+    final currentToken = _token;
+
+    try {
+      final loadedUser = await api.fetchMe(token: currentToken);
+      if (tenantKey != expectedTenantKey) return false;
+      _user = loadedUser;
+      _error = null;
+      notifyListeners();
+      return true;
+    } on ApiException catch (e) {
+      if (tenantKey != expectedTenantKey) return false;
+      if (e.statusCode == 401) {
+        await logout();
+        return false;
+      }
+      _error = e.message;
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<bool> updateProfile({
     required String name,
     String phone = '',
