@@ -84,6 +84,19 @@ class ApiService {
     }
   }
 
+  Future<void> logoutAll({String? token}) async {
+    try {
+      await _client
+          .post(
+            _uri('/auth/logout-all'),
+            headers: _headers(token: token),
+          )
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+      // Lokale Sitzung wird auch dann beendet, wenn der Server offline ist
+    }
+  }
+
   Future<User> fetchMe({String? token}) async {
     final response = await _send(
       () => _client.get(

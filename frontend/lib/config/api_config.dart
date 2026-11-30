@@ -29,6 +29,12 @@ class ApiConfig {
     return 'http://10.0.2.2:8082/api';
   }
 
+  static String get wsUrl {
+    final uri = Uri.parse('$baseUrl/ws');
+    final scheme = uri.scheme == 'https' ? 'wss' : 'ws';
+    return uri.replace(scheme: scheme).toString();
+  }
+
   static String _normalize(String url) {
     final cleaned = url.endsWith('/') ? url.substring(0, url.length - 1) : url;
     if (kIsWeb && cleaned.startsWith('/')) {

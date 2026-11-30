@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,6 +21,7 @@ import (
 	"golang-flutter-backend/internal/auth"
 	"golang-flutter-backend/internal/middleware"
 	"golang-flutter-backend/internal/models"
+	"golang-flutter-backend/internal/realtime"
 )
 
 const (
@@ -31,12 +33,22 @@ const (
 type Handler struct {
 	pool   *pgxpool.Pool
 	tokens *auth.TokenManager
+	hub    *realtime.Hub
 }
 
-func New(pool *pgxpool.Pool, tokens *auth.TokenManager) *Handler {
+var wsUpgrader = websocket.Upgrader{
+	ReadBufferSize:  1024,
+	WriteBufferSize: 1024,
+	CheckOrigin: func(r *http.Request) bool {
+		return true
+	},
+}
+
+func New(pool *pgxpool.Pool, tokens *auth.TokenManager, hub *realtime.Hub) *Handler {
 	return &Handler{
 		pool:   pool,
 		tokens: tokens,
+		hub:    hub,
 	}
 }
 
@@ -248,6 +260,58 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "abgemeldet"})
+}
+
+func (h *Handler) LogoutAll(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Nicht autorisiert")
+		return
+	}
+
+	_, err := h.pool.Exec(
+		r.Context(),
+		`UPDATE user_sessions
+		 SET revoked_at = NOW()
+		 WHERE user_id = $1 AND revoked_at IS NULL`,
+		userID,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Sitzungen konnten nicht widerrufen werden")
+		return
+	}
+
+	h.recordActivity(
+		r.Context(),
+		userID,
+		"Von allen Geräten abgemeldet",
+		"Alle aktiven Sitzungen wurden beendet (Realtime-Benachrichtigung gesendet)",
+		"info",
+	)
+
+	if h.hub != nil {
+		h.hub.NotifyLogoutAll(userID, "Du wurdest auf allen Geräten abgemeldet.")
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"status": "alle_abgemeldet"})
+}
+
+func (h *Handler) WebSocket(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Nicht autorisiert")
+		return
+	}
+	tokenHash, _ := middleware.TokenHashFromContext(r.Context())
+
+	conn, err := wsUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+
+	client := h.hub.NewClient(userID, tokenHash, conn)
+	h.hub.Register(client)
+	client.Run()
 }
 
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {

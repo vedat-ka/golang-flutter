@@ -14,6 +14,7 @@ import (
 	"golang-flutter-backend/internal/db"
 	"golang-flutter-backend/internal/handlers"
 	"golang-flutter-backend/internal/middleware"
+	"golang-flutter-backend/internal/realtime"
 )
 
 func main() {
@@ -33,7 +34,8 @@ func main() {
 	}
 
 	tokens := auth.NewTokenManager(cfg.JWTSecret, cfg.JWTExpiryHours)
-	h := handlers.New(pool, tokens)
+	hub := realtime.NewHub()
+	h := handlers.New(pool, tokens, hub)
 	authMiddleware := middleware.Auth(tokens, pool)
 
 	mux := http.NewServeMux()
@@ -41,6 +43,8 @@ func main() {
 	mux.HandleFunc("POST /api/auth/register", h.Register)
 	mux.HandleFunc("POST /api/auth/login", h.Login)
 	mux.Handle("POST /api/auth/logout", authMiddleware(http.HandlerFunc(h.Logout)))
+	mux.Handle("POST /api/auth/logout-all", authMiddleware(http.HandlerFunc(h.LogoutAll)))
+	mux.Handle("GET /api/ws", authMiddleware(http.HandlerFunc(h.WebSocket)))
 	mux.Handle("GET /api/auth/me", authMiddleware(http.HandlerFunc(h.Me)))
 	mux.Handle("PUT /api/auth/me", authMiddleware(http.HandlerFunc(h.UpdateProfile)))
 	mux.Handle("GET /api/dashboard", authMiddleware(http.HandlerFunc(h.Dashboard)))
@@ -55,8 +59,6 @@ func main() {
 		Addr:              ":" + cfg.Port,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 

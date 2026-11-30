@@ -11,6 +11,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -61,9 +63,10 @@ func getEnv(key, fallback string) string {
 }
 
 type WebBFF struct {
-	cfg    Config
-	pool   *pgxpool.Pool
-	client *http.Client
+	cfg     Config
+	pool    *pgxpool.Pool
+	client  *http.Client
+	wsProxy *httputil.ReverseProxy
 }
 
 func main() {
@@ -82,10 +85,24 @@ func main() {
 		log.Fatalf("Web-BFF Migration fehlgeschlagen: %v", err)
 	}
 
+	coreURL, err := url.Parse(cfg.CoreBackendURL)
+	if err != nil {
+		log.Fatalf("Ungültige CORE_BACKEND_URL: %v", err)
+	}
+	wsProxy := httputil.NewSingleHostReverseProxy(coreURL)
+	origDirector := wsProxy.Director
+	wsProxy.Director = func(req *http.Request) {
+		origDirector(req)
+		req.Host = coreURL.Host
+		req.Header.Del("Cookie")
+		req.Header.Set("X-BFF-Client", "web")
+	}
+
 	bff := &WebBFF{
-		cfg:    cfg,
-		pool:   pool,
-		client: &http.Client{Timeout: 15 * time.Second},
+		cfg:     cfg,
+		pool:    pool,
+		client:  &http.Client{Timeout: 15 * time.Second},
+		wsProxy: wsProxy,
 	}
 
 	mux := http.NewServeMux()
@@ -93,6 +110,8 @@ func main() {
 	mux.HandleFunc("POST /api/auth/login", bff.handleAuthCookie("/api/auth/login"))
 	mux.HandleFunc("POST /api/auth/register", bff.handleAuthCookie("/api/auth/register"))
 	mux.HandleFunc("POST /api/auth/logout", bff.handleLogout)
+	mux.HandleFunc("POST /api/auth/logout-all", bff.handleLogoutAll)
+	mux.HandleFunc("GET /api/ws", bff.handleWebSocket)
 	mux.HandleFunc("GET /api/auth/me", bff.handleProtectedProxy("/api/auth/me", false))
 	mux.HandleFunc("PUT /api/auth/me", bff.handleProtectedProxy("/api/auth/me", false))
 	mux.HandleFunc("GET /api/dashboard", bff.handleProtectedProxy("/api/dashboard", true))
@@ -107,8 +126,6 @@ func main() {
 		Addr:              ":" + cfg.Port,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       20 * time.Second,
-		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -155,13 +172,16 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	const schema = `
 	CREATE TABLE IF NOT EXISTS web_bff_sessions (
 		session_id TEXT PRIMARY KEY,
+		user_id BIGINT,
 		access_token TEXT NOT NULL,
 		user_agent TEXT NOT NULL DEFAULT '',
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		expires_at TIMESTAMPTZ NOT NULL,
 		revoked_at TIMESTAMPTZ
 	);
+	ALTER TABLE web_bff_sessions ADD COLUMN IF NOT EXISTS user_id BIGINT;
 	CREATE INDEX IF NOT EXISTS idx_web_bff_sessions_expires_at ON web_bff_sessions (expires_at);
+	CREATE INDEX IF NOT EXISTS idx_web_bff_sessions_user_id ON web_bff_sessions (user_id);
 	`
 	_, err := pool.Exec(ctx, schema)
 	return err
@@ -256,11 +276,19 @@ func (b *WebBFF) handleAuthCookie(corePath string) http.HandlerFunc {
 			ua = ua[:255]
 		}
 
+		var userID *int64
+		if userMap, ok := payload["user"].(map[string]any); ok {
+			if idNum, ok := userMap["id"].(float64); ok && idNum > 0 {
+				id := int64(idNum)
+				userID = &id
+			}
+		}
+
 		_, err = b.pool.Exec(
 			r.Context(),
-			`INSERT INTO web_bff_sessions (session_id, access_token, user_agent, expires_at)
-			 VALUES ($1, $2, $3, $4)`,
-			sessionID, token, ua, expiresAt,
+			`INSERT INTO web_bff_sessions (session_id, user_id, access_token, user_agent, expires_at)
+			 VALUES ($1, $2, $3, $4, $5)`,
+			sessionID, userID, token, ua, expiresAt,
 		)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "Web-Sitzung konnte nicht in PostgreSQL gespeichert werden")
@@ -298,6 +326,53 @@ func (b *WebBFF) handleLogout(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w, "Cookie")
 	b.clearSessionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "abgemeldet"})
+}
+
+func (b *WebBFF) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err == nil && strings.TrimSpace(cookie.Value) != "" {
+		var accessToken string
+		var userID *int64
+		qErr := b.pool.QueryRow(
+			r.Context(),
+			`SELECT access_token, user_id
+			 FROM web_bff_sessions
+			 WHERE session_id = $1 AND revoked_at IS NULL`,
+			cookie.Value,
+		).Scan(&accessToken, &userID)
+
+		if qErr == nil && accessToken != "" {
+			_, _, _ = b.forwardToCore(r.Context(), http.MethodPost, "/api/auth/logout-all", nil, accessToken, r.UserAgent())
+			if userID != nil && *userID > 0 {
+				_, _ = b.pool.Exec(
+					r.Context(),
+					`UPDATE web_bff_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
+					*userID,
+				)
+			}
+		}
+		_, _ = b.pool.Exec(
+			r.Context(),
+			`UPDATE web_bff_sessions SET revoked_at = NOW() WHERE session_id = $1 AND revoked_at IS NULL`,
+			cookie.Value,
+		)
+	}
+
+	setNoStoreHeaders(w, "Cookie")
+	b.clearSessionCookie(w)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "alle_abgemeldet"})
+}
+
+func (b *WebBFF) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	accessToken, _, ok := b.resolveSessionToken(r)
+	if !ok {
+		b.clearSessionCookie(w)
+		writeError(w, http.StatusUnauthorized, "Nicht angemeldet oder Web-Sitzung abgelaufen")
+		return
+	}
+
+	r.Header.Set("Authorization", "Bearer "+accessToken)
+	b.wsProxy.ServeHTTP(w, r)
 }
 
 func (b *WebBFF) handleProtectedProxy(corePath string, enrichDashboard bool) http.HandlerFunc {

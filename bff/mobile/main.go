@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -21,13 +23,28 @@ type MobileBFF struct {
 	port           string
 	coreBackendURL string
 	client         *http.Client
+	wsProxy        *httputil.ReverseProxy
 }
 
 func main() {
+	coreBackendURL := strings.TrimRight(getEnv("CORE_BACKEND_URL", "http://backend:8080"), "/")
+	coreURL, err := url.Parse(coreBackendURL)
+	if err != nil {
+		log.Fatalf("Ungültige CORE_BACKEND_URL: %v", err)
+	}
+	wsProxy := httputil.NewSingleHostReverseProxy(coreURL)
+	origDirector := wsProxy.Director
+	wsProxy.Director = func(req *http.Request) {
+		origDirector(req)
+		req.Host = coreURL.Host
+		req.Header.Set("X-BFF-Client", "android")
+	}
+
 	bff := &MobileBFF{
 		port:           getEnv("PORT", "8082"),
-		coreBackendURL: strings.TrimRight(getEnv("CORE_BACKEND_URL", "http://backend:8080"), "/"),
+		coreBackendURL: coreBackendURL,
 		client:         &http.Client{Timeout: 15 * time.Second},
+		wsProxy:        wsProxy,
 	}
 
 	mux := http.NewServeMux()
@@ -35,6 +52,8 @@ func main() {
 	mux.HandleFunc("POST /api/auth/login", bff.proxy("/api/auth/login", false))
 	mux.HandleFunc("POST /api/auth/register", bff.proxy("/api/auth/register", false))
 	mux.HandleFunc("POST /api/auth/logout", bff.proxy("/api/auth/logout", false))
+	mux.HandleFunc("POST /api/auth/logout-all", bff.proxy("/api/auth/logout-all", false))
+	mux.HandleFunc("GET /api/ws", bff.handleWebSocket)
 	mux.HandleFunc("GET /api/auth/me", bff.proxy("/api/auth/me", false))
 	mux.HandleFunc("PUT /api/auth/me", bff.proxy("/api/auth/me", false))
 	mux.HandleFunc("GET /api/dashboard", bff.proxy("/api/dashboard", true))
@@ -47,8 +66,6 @@ func main() {
 		Addr:              ":" + bff.port,
 		Handler:           logMiddleware(corsMiddleware(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       20 * time.Second,
-		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -91,6 +108,10 @@ func (b *MobileBFF) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"core_backend": "ok",
 		"timestamp":    time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+func (b *MobileBFF) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	b.wsProxy.ServeHTTP(w, r)
 }
 
 func (b *MobileBFF) proxy(corePath string, compactDashboard bool) http.HandlerFunc {

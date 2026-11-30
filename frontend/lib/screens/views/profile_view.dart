@@ -32,6 +32,7 @@ class _ProfileViewState extends State<ProfileView> {
   String? _pendingAvatarDataUrl;
   bool _avatarChanged = false;
   bool _pickingImage = false;
+  bool _refreshing = false;
 
   @override
   void initState() {
@@ -45,6 +46,13 @@ class _ProfileViewState extends State<ProfileView> {
     _postalCodeController = TextEditingController(text: user?.postalCode ?? '');
     _cityController = TextEditingController(text: user?.city ?? '');
     _bioController = TextEditingController(text: user?.bio ?? '');
+
+    // Bei jedem View-Wechsel frische Benutzerdaten aus dem Backend laden
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _refreshProfile(silent: true);
+      }
+    });
   }
 
   @override
@@ -72,7 +80,10 @@ class _ProfileViewState extends State<ProfileView> {
     _bioController.text = user?.bio ?? '';
   }
 
-  Future<void> _refreshProfile() async {
+  Future<void> _refreshProfile({bool silent = false}) async {
+    if (mounted) {
+      setState(() => _refreshing = true);
+    }
     final success = await widget.authController.refreshUser();
     if (!mounted) return;
 
@@ -82,16 +93,20 @@ class _ProfileViewState extends State<ProfileView> {
         _avatarChanged = false;
         _pendingAvatarBytes = null;
         _pendingAvatarDataUrl = null;
+        _refreshing = false;
       });
-    } else if (widget.authController.isAuthenticated) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            widget.authController.error ??
-                'Benutzerdaten konnten nicht aktualisiert werden',
+    } else {
+      setState(() => _refreshing = false);
+      if (!silent && widget.authController.isAuthenticated) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.authController.error ??
+                  'Benutzerdaten konnten nicht aktualisiert werden',
+            ),
           ),
-        ),
-      );
+        );
+      }
     }
   }
 
@@ -232,11 +247,15 @@ class _ProfileViewState extends State<ProfileView> {
         final completion = user?.profileCompletion ?? 0.0;
 
         return RefreshIndicator(
-          onRefresh: _refreshProfile,
+          onRefresh: () => _refreshProfile(silent: false),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(24),
             children: [
+              if (_refreshing) ...[
+                const LinearProgressIndicator(minHeight: 3),
+                const SizedBox(height: 12),
+              ],
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 780),

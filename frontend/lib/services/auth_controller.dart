@@ -1,9 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
 import '../models/models.dart';
 import 'api_service.dart';
+import 'realtime_socket.dart';
 
 class AuthController extends ChangeNotifier {
   static const _tokenKey = 'auth_jwt_token';
@@ -15,6 +18,11 @@ class AuthController extends ChangeNotifier {
   bool _initializing = true;
   bool _busy = false;
   String? _error;
+
+  RealtimeConnection? _realtimeConn;
+  StreamSubscription<String>? _realtimeSub;
+  Timer? _reconnectTimer;
+  int _realtimeGeneration = 0;
 
   AuthController({ApiService? api}) : api = api ?? ApiService();
 
@@ -40,12 +48,14 @@ class AuthController extends ChangeNotifier {
         final loadedUser = await api.fetchMe();
         _token = null;
         _user = loadedUser;
+        _startRealtime();
       } else {
         final savedToken = prefs.getString(_tokenKey);
         if (savedToken != null && savedToken.isNotEmpty) {
           final loadedUser = await api.fetchMe(token: savedToken);
           _token = savedToken;
           _user = loadedUser;
+          _startRealtime();
         }
       }
     } catch (_) {
@@ -95,6 +105,12 @@ class AuthController extends ChangeNotifier {
     } finally {
       _setBusy(false);
     }
+  }
+
+  void syncUser(User updatedUser) {
+    if (_user == null || _user!.id != updatedUser.id) return;
+    _user = updatedUser;
+    notifyListeners();
   }
 
   Future<bool> refreshUser() async {
@@ -162,9 +178,22 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  /// Meldet nur das aktuelle Gerät ab (Einstellungen).
   Future<void> logout() async {
+    await _stopRealtime();
     if (isAuthenticated || _token != null) {
       await api.logout(token: _token);
+    }
+    await _clearSession();
+    _error = null;
+    notifyListeners();
+  }
+
+  /// Meldet alle Geräte dieses Kontos sofort ab (Nav Drawer / Sidebar + Realtime-Socket).
+  Future<void> logoutAll() async {
+    await _stopRealtime();
+    if (isAuthenticated || _token != null) {
+      await api.logoutAll(token: _token);
     }
     await _clearSession();
     _error = null;
@@ -178,6 +207,109 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  @override
+  void dispose() {
+    _realtimeGeneration++;
+    _reconnectTimer?.cancel();
+    _realtimeSub?.cancel();
+    _realtimeConn?.close();
+    super.dispose();
+  }
+
+  void _startRealtime() {
+    if (!isAuthenticated) return;
+    final gen = ++_realtimeGeneration;
+    _reconnectTimer?.cancel();
+    _connectRealtime(gen);
+  }
+
+  Future<void> _stopRealtime() async {
+    _realtimeGeneration++;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    final sub = _realtimeSub;
+    _realtimeSub = null;
+    final conn = _realtimeConn;
+    _realtimeConn = null;
+    await sub?.cancel();
+    await conn?.close();
+  }
+
+  Future<void> _connectRealtime(int generation) async {
+    if (generation != _realtimeGeneration || !isAuthenticated) return;
+
+    final previousSub = _realtimeSub;
+    final previousConn = _realtimeConn;
+    _realtimeSub = null;
+    _realtimeConn = null;
+    await previousSub?.cancel();
+    await previousConn?.close();
+
+    try {
+      final conn = await connectRealtimeSocket(
+        url: ApiConfig.wsUrl,
+        token: _token,
+      );
+      if (generation != _realtimeGeneration || !isAuthenticated) {
+        await conn.close();
+        return;
+      }
+
+      _realtimeConn = conn;
+      _realtimeSub = conn.messages.listen(
+        (raw) => _handleRealtimeMessage(generation, raw),
+        onError: (_) => _scheduleRealtimeReconnect(generation),
+        onDone: () => _scheduleRealtimeReconnect(generation),
+        cancelOnError: true,
+      );
+    } catch (_) {
+      _scheduleRealtimeReconnect(generation);
+    }
+  }
+
+  Future<void> _handleRealtimeMessage(int generation, String raw) async {
+    if (generation != _realtimeGeneration || !isAuthenticated) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic> && decoded['type'] == 'logout_all') {
+        final reason = decoded['reason'] as String? ??
+            'Du wurdest auf allen Geräten abgemeldet.';
+        await _forceLocalLogout(reason);
+      }
+    } catch (_) {
+      // Unbekannte Nachricht ignorieren
+    }
+  }
+
+  void _scheduleRealtimeReconnect(int generation) {
+    if (generation != _realtimeGeneration || !isAuthenticated) return;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 3), () async {
+      if (generation != _realtimeGeneration || !isAuthenticated) return;
+      try {
+        await api.fetchMe(token: _token);
+      } on ApiException catch (e) {
+        if (generation != _realtimeGeneration) return;
+        if (e.statusCode == 401) {
+          await _forceLocalLogout('Deine Sitzung wurde auf einem anderen Gerät beendet.');
+          return;
+        }
+      } catch (_) {
+        // Server kurzzeitig nicht erreichbar -> Reconnect erneut versuchen
+      }
+      if (generation == _realtimeGeneration && isAuthenticated) {
+        await _connectRealtime(generation);
+      }
+    });
+  }
+
+  Future<void> _forceLocalLogout(String reason) async {
+    await _stopRealtime();
+    await _clearSession();
+    _error = reason;
+    notifyListeners();
+  }
+
   Future<void> _saveSession(String? token, User user) async {
     if (!ApiConfig.usesCookieAuth && token != null && token.isNotEmpty) {
       final prefs = await SharedPreferences.getInstance();
@@ -188,9 +320,11 @@ class AuthController extends ChangeNotifier {
     }
     _user = user;
     _error = null;
+    _startRealtime();
   }
 
   Future<void> _clearSession() async {
+    await _stopRealtime();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
     _token = null;

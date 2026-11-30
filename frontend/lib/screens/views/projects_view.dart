@@ -28,6 +28,7 @@ class _ProjectsViewState extends State<ProjectsView> {
     super.initState();
     _loadedTenantKey = widget.authController.tenantKey;
     _loadProjects();
+    widget.authController.refreshUser();
   }
 
   @override
@@ -346,6 +347,7 @@ class _ProjectsViewState extends State<ProjectsView> {
     return RefreshIndicator(
       onRefresh: _loadProjects,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(24),
         children: [
           Wrap(

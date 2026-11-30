@@ -63,6 +63,7 @@ class _OverviewViewState extends State<OverviewView> {
           (expectedUserId != null && data.user.id != expectedUserId)) {
         return;
       }
+      widget.authController.syncUser(data.user);
       setState(() {
         _data = data;
         _loading = false;
@@ -141,6 +142,7 @@ class _OverviewViewState extends State<OverviewView> {
     return RefreshIndicator(
       onRefresh: _loadDashboard,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(24),
         children: [
           _WelcomeBanner(

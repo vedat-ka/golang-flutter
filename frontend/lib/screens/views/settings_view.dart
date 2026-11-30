@@ -25,6 +25,19 @@ class _SettingsViewState extends State<SettingsView> {
   bool? _backendOnline;
   bool _checking = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _refreshSettings();
+  }
+
+  Future<void> _refreshSettings() async {
+    await Future.wait([
+      _testConnection(),
+      widget.authController.refreshUser(),
+    ]);
+  }
+
   Future<void> _testConnection() async {
     setState(() => _checking = true);
     final ok = await widget.authController.api.checkHealth();
@@ -43,9 +56,12 @@ class _SettingsViewState extends State<SettingsView> {
     return ListenableBuilder(
       listenable: widget.themeController,
       builder: (context, _) {
-        return ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
+        return RefreshIndicator(
+          onRefresh: _refreshSettings,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(24),
+            children: [
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 640),
@@ -207,6 +223,7 @@ class _SettingsViewState extends State<SettingsView> {
               ),
             ),
           ],
+        ),
         );
       },
     );

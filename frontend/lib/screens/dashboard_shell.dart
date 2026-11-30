@@ -41,8 +41,17 @@ class DashboardShell extends StatefulWidget {
 
 class _DashboardShellState extends State<DashboardShell> {
   bool _sidebarExpanded = true;
+  int _viewEpoch = 0;
 
   int get _selectedIndex => widget.selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant DashboardShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedIndex != oldWidget.selectedIndex) {
+      _viewEpoch++;
+    }
+  }
 
   static const _destinations = [
     _NavDestination(
@@ -68,18 +77,24 @@ class _DashboardShellState extends State<DashboardShell> {
   ];
 
   void _selectIndex(int index, {bool closeDrawer = false}) {
-    widget.onSelectIndex(index);
+    if (index == _selectedIndex) {
+      setState(() => _viewEpoch++);
+    } else {
+      widget.onSelectIndex(index);
+    }
     if (closeDrawer) {
       Navigator.of(context).pop();
     }
   }
 
-  Future<void> _confirmLogout() async {
+  Future<void> _confirmLogoutCurrentDevice() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Abmelden'),
-        content: const Text('Möchtest du dich wirklich abmelden?'),
+        title: const Text('Von diesem Gerät abmelden'),
+        content: const Text(
+          'Möchtest du dich nur auf diesem Gerät abmelden? Andere angemeldete Geräte bleiben aktiv.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -97,35 +112,61 @@ class _DashboardShellState extends State<DashboardShell> {
     }
   }
 
+  Future<void> _confirmLogoutAllDevices() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Von allen Geräten abmelden'),
+        content: const Text(
+          'Möchtest du dich wirklich sofort auf allen angemeldeten Geräten (Web & Android) abmelden?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Abbrechen'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Alle abmelden'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.authController.logoutAll();
+    }
+  }
+
   Widget _buildActiveView() {
     final tenantKey = widget.authController.tenantKey ?? 'anonymous';
+    final viewKey = '$tenantKey-$_viewEpoch';
     switch (_selectedIndex) {
       case 0:
         return OverviewView(
-          key: ValueKey('overview-$tenantKey'),
+          key: ValueKey('overview-$viewKey'),
           authController: widget.authController,
           onNavigate: widget.onSelectIndex,
         );
       case 1:
         return ProjectsView(
-          key: ValueKey('projects-$tenantKey'),
+          key: ValueKey('projects-$viewKey'),
           authController: widget.authController,
         );
       case 2:
         return ProfileView(
-          key: ValueKey('profile-$tenantKey'),
+          key: ValueKey('profile-$viewKey'),
           authController: widget.authController,
         );
       case 3:
         return SettingsView(
-          key: ValueKey('settings-$tenantKey'),
+          key: ValueKey('settings-$viewKey'),
           authController: widget.authController,
           themeController: widget.themeController,
-          onLogout: _confirmLogout,
+          onLogout: _confirmLogoutCurrentDevice,
         );
       default:
         return OverviewView(
-          key: ValueKey('overview-$tenantKey'),
+          key: ValueKey('overview-$viewKey'),
           authController: widget.authController,
           onNavigate: widget.onSelectIndex,
         );
@@ -160,7 +201,7 @@ class _DashboardShellState extends State<DashboardShell> {
                       setState(() => _sidebarExpanded = !_sidebarExpanded),
                   onSelect: _selectIndex,
                   onProfileTap: () => _selectIndex(2),
-                  onLogout: _confirmLogout,
+                  onLogout: _confirmLogoutAllDevices,
                 ),
                 VerticalDivider(
                   width: 1,
@@ -272,7 +313,7 @@ class _DashboardShellState extends State<DashboardShell> {
                     color: theme.colorScheme.error,
                   ),
                   title: Text(
-                    'Abmelden',
+                    'Von allen Geräten abmelden',
                     style: TextStyle(
                       color: theme.colorScheme.error,
                       fontWeight: FontWeight.w600,
@@ -280,7 +321,7 @@ class _DashboardShellState extends State<DashboardShell> {
                   ),
                   onTap: () {
                     Navigator.of(context).pop();
-                    _confirmLogout();
+                    _confirmLogoutAllDevices();
                   },
                 ),
               ),
@@ -507,7 +548,7 @@ class _DesktopSidebar extends StatelessWidget {
                           onPressed: onLogout,
                           icon: Icon(Icons.logout_rounded, color: cs.error),
                           label: Text(
-                            'Abmelden',
+                            'Von allen Geräten abmelden',
                             style: TextStyle(color: cs.error),
                           ),
                           style: TextButton.styleFrom(
@@ -519,7 +560,7 @@ class _DesktopSidebar extends StatelessWidget {
                           ),
                         )
                       : IconButton(
-                          tooltip: 'Abmelden',
+                          tooltip: 'Von allen Geräten abmelden',
                           onPressed: onLogout,
                           icon: Icon(Icons.logout_rounded, color: cs.error),
                         ),

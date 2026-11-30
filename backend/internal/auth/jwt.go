@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -30,10 +31,15 @@ func NewTokenManager(secret string, expiryHours int) *TokenManager {
 func (tm *TokenManager) Generate(userID int64, email string) (string, time.Time, error) {
 	now := time.Now().UTC()
 	expiresAt := now.Add(time.Duration(tm.expiryHours) * time.Hour)
+	jtiBytes := make([]byte, 16)
+	if _, err := rand.Read(jtiBytes); err != nil {
+		return "", time.Time{}, err
+	}
 	claims := Claims{
 		UserID: userID,
 		Email:  email,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        hex.EncodeToString(jtiBytes),
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
 			Issuer:    "golang-flutter-backend",
