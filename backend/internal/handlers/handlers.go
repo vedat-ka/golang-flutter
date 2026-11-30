@@ -409,6 +409,10 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		"info",
 	)
 
+	if h.hub != nil {
+		h.hub.NotifyProfileUpdated(userID)
+	}
+
 	writeJSON(w, http.StatusOK, user)
 }
 
@@ -608,6 +612,10 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		"success",
 	)
 
+	if h.hub != nil {
+		h.hub.NotifyProjectsUpdated(userID)
+	}
+
 	writeJSON(w, http.StatusCreated, p)
 }
 
@@ -667,6 +675,10 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		"info",
 	)
 
+	if h.hub != nil {
+		h.hub.NotifyProjectsUpdated(userID)
+	}
+
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -705,6 +717,10 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		fmt.Sprintf("„%s“ wurde aus deinem Workspace entfernt", deletedName),
 		"info",
 	)
+
+	if h.hub != nil {
+		h.hub.NotifyProjectsUpdated(userID)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "gelöscht"})
 }

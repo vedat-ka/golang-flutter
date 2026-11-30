@@ -104,6 +104,40 @@ func (h *Hub) NotifyLogoutAll(userID int64, reason string) {
 	log.Printf("[WS] logout_all gesendet an %d Client(s) (user_id=%d)", len(userClients), userID)
 }
 
+func (h *Hub) NotifyProfileUpdated(userID int64) {
+	h.broadcastUserEvent(userID, "profile_updated")
+}
+
+func (h *Hub) NotifyProjectsUpdated(userID int64) {
+	h.broadcastUserEvent(userID, "projects_updated")
+}
+
+func (h *Hub) broadcastUserEvent(userID int64, eventType string) {
+	payload, err := json.Marshal(Event{
+		Type:   eventType,
+		UserID: userID,
+	})
+	if err != nil {
+		return
+	}
+
+	h.mu.RLock()
+	userClients := h.clients[userID]
+	targets := make([]*Client, 0, len(userClients))
+	for c := range userClients {
+		targets = append(targets, c)
+	}
+	h.mu.RUnlock()
+
+	for _, c := range targets {
+		c.enqueue(payload)
+	}
+
+	if len(targets) > 0 {
+		log.Printf("[WS] %s gesendet an %d Client(s) (user_id=%d)", eventType, len(targets), userID)
+	}
+}
+
 func (c *Client) enqueue(msg []byte) {
 	defer func() {
 		// Ignoriere Send auf bereits geschlossenem Channel

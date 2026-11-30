@@ -33,11 +33,14 @@ class _ProfileViewState extends State<ProfileView> {
   bool _avatarChanged = false;
   bool _pickingImage = false;
   bool _refreshing = false;
+  late int _lastProfileSyncVersion;
+  DateTime? _lastLocalSaveAt;
 
   @override
   void initState() {
     super.initState();
     final user = widget.authController.user;
+    _lastProfileSyncVersion = widget.authController.profileSyncVersion;
     _nameController = TextEditingController(text: user?.name ?? '');
     _phoneController = TextEditingController(text: user?.phone ?? '');
     _birthDateController = TextEditingController(text: user?.birthDate ?? '');
@@ -46,6 +49,8 @@ class _ProfileViewState extends State<ProfileView> {
     _postalCodeController = TextEditingController(text: user?.postalCode ?? '');
     _cityController = TextEditingController(text: user?.city ?? '');
     _bioController = TextEditingController(text: user?.bio ?? '');
+
+    widget.authController.addListener(_onAuthChanged);
 
     // Bei jedem View-Wechsel frische Benutzerdaten aus dem Backend laden
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -57,6 +62,7 @@ class _ProfileViewState extends State<ProfileView> {
 
   @override
   void dispose() {
+    widget.authController.removeListener(_onAuthChanged);
     _nameController.dispose();
     _phoneController.dispose();
     _birthDateController.dispose();
@@ -66,6 +72,34 @@ class _ProfileViewState extends State<ProfileView> {
     _cityController.dispose();
     _bioController.dispose();
     super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (!mounted) return;
+    final currentSyncVersion = widget.authController.profileSyncVersion;
+    if (currentSyncVersion == _lastProfileSyncVersion) return;
+
+    _lastProfileSyncVersion = currentSyncVersion;
+    final isOwnRecentSave = _lastLocalSaveAt != null &&
+        DateTime.now().difference(_lastLocalSaveAt!) <
+            const Duration(seconds: 2);
+
+    setState(() {
+      _syncControllersFromUser();
+      _avatarChanged = false;
+      _pendingAvatarBytes = null;
+      _pendingAvatarDataUrl = null;
+    });
+
+    if (!isOwnRecentSave) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Benutzerdaten wurden live von einem anderen Gerät synchronisiert',
+          ),
+        ),
+      );
+    }
   }
 
   void _syncControllersFromUser() {
@@ -199,6 +233,7 @@ class _ProfileViewState extends State<ProfileView> {
   Future<void> _saveProfile() async {
     if (!_formKey.currentState!.validate()) return;
 
+    _lastLocalSaveAt = DateTime.now();
     final success = await widget.authController.updateProfile(
       name: _nameController.text.trim(),
       phone: _phoneController.text.trim(),

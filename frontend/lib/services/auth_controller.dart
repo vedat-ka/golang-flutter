@@ -23,6 +23,8 @@ class AuthController extends ChangeNotifier {
   StreamSubscription<String>? _realtimeSub;
   Timer? _reconnectTimer;
   int _realtimeGeneration = 0;
+  int _profileSyncVersion = 0;
+  int _projectsSyncVersion = 0;
 
   AuthController({ApiService? api}) : api = api ?? ApiService();
 
@@ -30,6 +32,8 @@ class AuthController extends ChangeNotifier {
   User? get user => _user;
   String? get tenantKey =>
       _user != null ? '${_user!.id}:${_user!.email.toLowerCase()}' : null;
+  int get profileSyncVersion => _profileSyncVersion;
+  int get projectsSyncVersion => _projectsSyncVersion;
   bool get isInitializing => _initializing;
   bool get isBusy => _busy;
   bool get isAuthenticated => _user != null;
@@ -271,10 +275,21 @@ class AuthController extends ChangeNotifier {
     if (generation != _realtimeGeneration || !isAuthenticated) return;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic> && decoded['type'] == 'logout_all') {
+      if (decoded is! Map<String, dynamic>) return;
+      final type = decoded['type'];
+      if (type == 'logout_all') {
         final reason = decoded['reason'] as String? ??
             'Du wurdest auf allen Geräten abgemeldet.';
         await _forceLocalLogout(reason);
+      } else if (type == 'profile_updated') {
+        final ok = await refreshUser();
+        if (ok && generation == _realtimeGeneration && isAuthenticated) {
+          _profileSyncVersion++;
+          notifyListeners();
+        }
+      } else if (type == 'projects_updated') {
+        _projectsSyncVersion++;
+        notifyListeners();
       }
     } catch (_) {
       // Unbekannte Nachricht ignorieren

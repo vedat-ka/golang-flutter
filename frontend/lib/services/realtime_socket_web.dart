@@ -10,25 +10,25 @@ class _WebRealtimeConnection implements RealtimeConnection {
   final StreamController<String> _controller = StreamController<String>();
   bool _closed = false;
 
-  _WebRealtimeConnection(this._socket) {
-    _socket.onmessage = ((web.MessageEvent event) {
-      if (_closed || _controller.isClosed) return;
-      final data = event.data;
-      if (data.isA<JSString>()) {
-        _controller.add((data as JSString).toDart);
-      }
-    }).toJS;
+  _WebRealtimeConnection(this._socket);
 
-    _socket.onerror = ((web.Event _) {
-      if (_closed || _controller.isClosed) return;
-      _controller.addError(Exception('WebSocket-Verbindungsfehler'));
-    }).toJS;
+  void handleMessage(web.MessageEvent event) {
+    if (_closed || _controller.isClosed) return;
+    final data = event.data;
+    if (data != null && data.isA<JSString>()) {
+      _controller.add((data as JSString).toDart);
+    }
+  }
 
-    _socket.onclose = ((web.CloseEvent _) {
-      if (!_controller.isClosed) {
-        _controller.close();
-      }
-    }).toJS;
+  void handleError() {
+    if (_closed || _controller.isClosed) return;
+    _controller.addError(Exception('WebSocket-Verbindungsfehler'));
+  }
+
+  void handleClose() {
+    if (!_controller.isClosed) {
+      _controller.close();
+    }
   }
 
   @override
@@ -52,22 +52,32 @@ Future<RealtimeConnection> connectRealtimeSocketImpl({
 }) async {
   final completer = Completer<RealtimeConnection>();
   final socket = web.WebSocket(url);
+  final connection = _WebRealtimeConnection(socket);
+
+  // Message-Handler direkt vor onopen registrieren, damit keine frühen Frames verloren gehen
+  socket.onmessage = ((web.MessageEvent event) {
+    connection.handleMessage(event);
+  }).toJS;
 
   socket.onopen = ((web.Event _) {
     if (!completer.isCompleted) {
-      completer.complete(_WebRealtimeConnection(socket));
+      completer.complete(connection);
     }
   }).toJS;
 
   socket.onerror = ((web.Event _) {
     if (!completer.isCompleted) {
       completer.completeError(Exception('WebSocket konnte nicht geöffnet werden'));
+    } else {
+      connection.handleError();
     }
   }).toJS;
 
   socket.onclose = ((web.CloseEvent _) {
     if (!completer.isCompleted) {
       completer.completeError(Exception('WebSocket vorzeitig geschlossen'));
+    } else {
+      connection.handleClose();
     }
   }).toJS;
 

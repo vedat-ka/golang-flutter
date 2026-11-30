@@ -23,11 +23,32 @@ class _OverviewViewState extends State<OverviewView> {
   bool _loading = true;
   String? _error;
   String? _loadedTenantKey;
+  late int _lastSyncSignature;
+
+  int get _currentSyncSignature =>
+      widget.authController.profileSyncVersion +
+      widget.authController.projectsSyncVersion;
 
   @override
   void initState() {
     super.initState();
     _loadedTenantKey = widget.authController.tenantKey;
+    _lastSyncSignature = _currentSyncSignature;
+    widget.authController.addListener(_onAuthChanged);
+    _loadDashboard();
+  }
+
+  @override
+  void dispose() {
+    widget.authController.removeListener(_onAuthChanged);
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (!mounted) return;
+    final signature = _currentSyncSignature;
+    if (signature == _lastSyncSignature) return;
+    _lastSyncSignature = signature;
     _loadDashboard();
   }
 

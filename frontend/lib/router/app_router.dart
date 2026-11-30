@@ -120,6 +120,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
   final GuardedRouteInformationProvider routeInformationProvider;
 
   int _selectedIndex = 0;
+  bool _wasInitializing = true;
   bool _wasAuthenticated = false;
   String? _lastTenantKey;
 
@@ -128,6 +129,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     required this.themeController,
     required this.routeInformationProvider,
   }) {
+    _wasInitializing = authController.isInitializing;
     _wasAuthenticated = authController.isAuthenticated;
     _lastTenantKey = authController.tenantKey;
     authController.addListener(_handleAuthChanged);
@@ -140,10 +142,22 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
   }
 
   void _handleAuthChanged() {
+    final nowInitializing = authController.isInitializing;
     final nowAuthenticated = authController.isAuthenticated;
     final currentTenantKey = authController.tenantKey;
-    if (nowAuthenticated != _wasAuthenticated ||
-        currentTenantKey != _lastTenantKey) {
+
+    final authChanged = nowAuthenticated != _wasAuthenticated ||
+        currentTenantKey != _lastTenantKey;
+    final initChanged = nowInitializing != _wasInitializing;
+
+    if (!authChanged && !initChanged) {
+      // Profil-/Projekt-Syncs oder Busy-Updates dürfen den Root-Navigator nicht
+      // unnötig neu bauen (verhindert Konflikte mit offenen/schließenden Dialogen).
+      return;
+    }
+
+    _wasInitializing = nowInitializing;
+    if (authChanged) {
       _wasAuthenticated = nowAuthenticated;
       _lastTenantKey = currentTenantKey;
       _selectedIndex = 0;

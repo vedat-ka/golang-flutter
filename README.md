@@ -21,7 +21,7 @@ Flutter Android App ────────────────────
 - **`backend/`** – Internes **Golang Core-Backend** (`:8080`, nicht direkt nach außen exponiert):
   - Authentifizierung mit `bcrypt`, eindeutiger JWT-ID (`jti`) & Sitzungsprüfung gegen PostgreSQL (`user_sessions` + E-Mail-Abgleich).
   - Mandantenisolierte REST-APIs für Profil & Profilbild, Dashboard-Kennzahlen, Aktivitäten (`user_activities`) und Projekte (`projects` CRUD).
-  - **WebSocket-Hub (`GET /api/ws`)**: Hält aktive Verbindungen pro Benutzer und verteilt `logout_all`-Events in Echtzeit an alle verbundenen Web- und Android-Clients.
+  - **WebSocket-Hub (`GET /api/ws`)**: Hält aktive Verbindungen pro Benutzer und synchronisiert Events (`logout_all`, `profile_updated`, `projects_updated`) in Echtzeit an alle verbundenen Web- und Android-Clients.
 - **`bff/web/`** – **Web-BFF** (`:8081`, über Nginx unter `/api/` und `/api/ws` erreichbar):
   - Speichert das Core-JWT serverseitig in PostgreSQL (`web_bff_sessions`) und sendet dem Browser **nur ein `HttpOnly`, `SameSite=Lax` Session-Cookie** (`goflutter_sid`).
   - Entfernt das `token`-Feld aus Login-/Registrierungsantworten – JavaScript und `localStorage` im Browser sehen niemals ein JWT.
@@ -135,7 +135,7 @@ flutter run -d chrome
 | `POST` | `/api/auth/login` | Öffentlich | Öffentlich | Prüft Login gegen PostgreSQL (`bcrypt`) & startet Sitzung |
 | `POST` | `/api/auth/logout` | `HttpOnly` Cookie | `Bearer <JWT>` | Meldet **nur das aktuelle Gerät** ab |
 | `POST` | `/api/auth/logout-all` | `HttpOnly` Cookie | `Bearer <JWT>` | Meldet **alle Geräte** ab & sendet Realtime-WebSocket-Event (`logout_all`) |
-| `GET` | `/api/ws` *(WebSocket)* | `HttpOnly` Cookie | `Bearer <JWT>` | Realtime-Verbindung für sofortige Session-/Logout-Events |
+| `GET` | `/api/ws` *(WebSocket)* | `HttpOnly` Cookie | `Bearer <JWT>` | Realtime-Verbindung für `logout_all`, `profile_updated` & `projects_updated` |
 | `GET` | `/api/auth/me` | `HttpOnly` Cookie | `Bearer <JWT>` | Aktuelles Benutzerprofil (inkl. Profilbild & `last_login_at`) |
 | `PUT` | `/api/auth/me` | `HttpOnly` Cookie | `Bearer <JWT>` | Speichert Profilbild & Benutzerdaten in PostgreSQL |
 | `GET` | `/api/dashboard` | `HttpOnly` Cookie | `Bearer <JWT>` | Mandantenisoliertes Dashboard (eigene Projekte, Aufgaben, Sitzungen & Aktivitäten) |

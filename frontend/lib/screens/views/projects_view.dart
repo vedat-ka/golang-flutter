@@ -20,6 +20,8 @@ class _ProjectsViewState extends State<ProjectsView> {
   bool _loading = true;
   String? _error;
   String? _loadedTenantKey;
+  late int _lastProjectsSyncVersion;
+  DateTime? _lastLocalMutationAt;
 
   static const _statuses = ['Aktiv', 'Geplant', 'Abgeschlossen'];
 
@@ -27,8 +29,36 @@ class _ProjectsViewState extends State<ProjectsView> {
   void initState() {
     super.initState();
     _loadedTenantKey = widget.authController.tenantKey;
+    _lastProjectsSyncVersion = widget.authController.projectsSyncVersion;
+    widget.authController.addListener(_onAuthChanged);
     _loadProjects();
     widget.authController.refreshUser();
+  }
+
+  @override
+  void dispose() {
+    widget.authController.removeListener(_onAuthChanged);
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (!mounted) return;
+    final currentVersion = widget.authController.projectsSyncVersion;
+    if (currentVersion == _lastProjectsSyncVersion) return;
+
+    _lastProjectsSyncVersion = currentVersion;
+    final isOwnRecentMutation = _lastLocalMutationAt != null &&
+        DateTime.now().difference(_lastLocalMutationAt!) <
+            const Duration(seconds: 2);
+
+    _loadProjects();
+    if (!isOwnRecentMutation) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Projekte wurden live synchronisiert'),
+        ),
+      );
+    }
   }
 
   @override
@@ -78,169 +108,38 @@ class _ProjectsViewState extends State<ProjectsView> {
   }
 
   Future<void> _openProjectDialog({ProjectItem? existing}) async {
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final descCtrl = TextEditingController(text: existing?.description ?? '');
-    final platformCtrl =
-        TextEditingController(text: existing?.platform ?? 'Web & Android');
-    final tasksCtrl =
-        TextEditingController(text: '${existing?.openTasks ?? 0}');
-    String status = existing?.status ?? 'Aktiv';
-    double progress = existing?.progress ?? 0.0;
-    final formKey = GlobalKey<FormState>();
-
-    final saved = await showDialog<bool>(
+    final result = await showDialog<_ProjectFormResult>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          return AlertDialog(
-            title: Text(
-              existing == null ? 'Neues Projekt anlegen' : 'Projekt bearbeiten',
-            ),
-            content: SingleChildScrollView(
-              child: SizedBox(
-                width: 420,
-                child: Form(
-                  key: formKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextFormField(
-                        controller: nameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Projektname *',
-                          prefixIcon: Icon(Icons.folder_outlined),
-                        ),
-                        validator: (v) {
-                          if (v == null || v.trim().length < 2) {
-                            return 'Mindestens 2 Zeichen erforderlich';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: descCtrl,
-                        maxLines: 2,
-                        decoration: const InputDecoration(
-                          labelText: 'Beschreibung',
-                          prefixIcon: Icon(Icons.notes_rounded),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
-                        initialValue: status,
-                        decoration: const InputDecoration(
-                          labelText: 'Status',
-                          prefixIcon: Icon(Icons.flag_outlined),
-                        ),
-                        items: [
-                          for (final s in _statuses)
-                            DropdownMenuItem(value: s, child: Text(s)),
-                        ],
-                        onChanged: (val) {
-                          if (val == null) return;
-                          setDialogState(() {
-                            status = val;
-                            if (status == 'Abgeschlossen') {
-                              progress = 1.0;
-                              tasksCtrl.text = '0';
-                            }
-                          });
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: platformCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Plattform / Bereich',
-                          hintText: 'z. B. Backend · Go',
-                          prefixIcon: Icon(Icons.layers_outlined),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: tasksCtrl,
-                        keyboardType: TextInputType.number,
-                        enabled: status != 'Abgeschlossen',
-                        decoration: const InputDecoration(
-                          labelText: 'Offene Aufgaben',
-                          prefixIcon: Icon(Icons.task_alt_rounded),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Fortschritt'),
-                          Text(
-                            '${(progress * 100).round()}%',
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ],
-                      ),
-                      Slider(
-                        value: progress,
-                        divisions: 20,
-                        onChanged: status == 'Abgeschlossen'
-                            ? null
-                            : (val) => setDialogState(() => progress = val),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('Abbrechen'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  if (formKey.currentState!.validate()) {
-                    Navigator.of(ctx).pop(true);
-                  }
-                },
-                child: Text(existing == null ? 'Erstellen' : 'Speichern'),
-              ),
-            ],
-          );
-        },
+      builder: (_) => _ProjectEditorDialog(
+        existing: existing,
+        statuses: _statuses,
       ),
     );
 
-    if (saved != true || !mounted) {
-      nameCtrl.dispose();
-      descCtrl.dispose();
-      platformCtrl.dispose();
-      tasksCtrl.dispose();
-      return;
-    }
-
-    final openTasks = int.tryParse(tasksCtrl.text.trim()) ?? 0;
+    if (result == null || !mounted) return;
 
     try {
+      _lastLocalMutationAt = DateTime.now();
       if (existing == null) {
         await widget.authController.api.createProject(
           token: widget.authController.token,
-          name: nameCtrl.text.trim(),
-          description: descCtrl.text.trim(),
-          status: status,
-          progress: progress,
-          platform: platformCtrl.text.trim(),
-          openTasks: openTasks,
+          name: result.name,
+          description: result.description,
+          status: result.status,
+          progress: result.progress,
+          platform: result.platform,
+          openTasks: result.openTasks,
         );
       } else {
         await widget.authController.api.updateProject(
           token: widget.authController.token,
           id: existing.id,
-          name: nameCtrl.text.trim(),
-          description: descCtrl.text.trim(),
-          status: status,
-          progress: progress,
-          platform: platformCtrl.text.trim(),
-          openTasks: openTasks,
+          name: result.name,
+          description: result.description,
+          status: result.status,
+          progress: result.progress,
+          platform: result.platform,
+          openTasks: result.openTasks,
         );
       }
       if (!mounted) return;
@@ -254,11 +153,6 @@ class _ProjectsViewState extends State<ProjectsView> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message)),
       );
-    } finally {
-      nameCtrl.dispose();
-      descCtrl.dispose();
-      platformCtrl.dispose();
-      tasksCtrl.dispose();
     }
   }
 
@@ -283,6 +177,7 @@ class _ProjectsViewState extends State<ProjectsView> {
     if (confirmed != true || !mounted) return;
 
     try {
+      _lastLocalMutationAt = DateTime.now();
       await widget.authController.api.deleteProject(
         token: widget.authController.token,
         id: project.id,
@@ -567,6 +462,197 @@ class _ProjectsViewState extends State<ProjectsView> {
             ],
         ],
       ),
+    );
+  }
+}
+
+class _ProjectFormResult {
+  final String name;
+  final String description;
+  final String status;
+  final double progress;
+  final String platform;
+  final int openTasks;
+
+  const _ProjectFormResult({
+    required this.name,
+    required this.description,
+    required this.status,
+    required this.progress,
+    required this.platform,
+    required this.openTasks,
+  });
+}
+
+class _ProjectEditorDialog extends StatefulWidget {
+  final ProjectItem? existing;
+  final List<String> statuses;
+
+  const _ProjectEditorDialog({
+    required this.existing,
+    required this.statuses,
+  });
+
+  @override
+  State<_ProjectEditorDialog> createState() => _ProjectEditorDialogState();
+}
+
+class _ProjectEditorDialogState extends State<_ProjectEditorDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _descCtrl;
+  late final TextEditingController _platformCtrl;
+  late final TextEditingController _tasksCtrl;
+  late String _status;
+  late double _progress;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _descCtrl = TextEditingController(text: existing?.description ?? '');
+    _platformCtrl =
+        TextEditingController(text: existing?.platform ?? 'Web & Android');
+    _tasksCtrl = TextEditingController(text: '${existing?.openTasks ?? 0}');
+    _status = existing?.status ?? 'Aktiv';
+    _progress = existing?.progress ?? 0.0;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    _platformCtrl.dispose();
+    _tasksCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    Navigator.of(context).pop(
+      _ProjectFormResult(
+        name: _nameCtrl.text.trim(),
+        description: _descCtrl.text.trim(),
+        status: _status,
+        progress: _progress,
+        platform: _platformCtrl.text.trim(),
+        openTasks: int.tryParse(_tasksCtrl.text.trim()) ?? 0,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isNew = widget.existing == null;
+
+    return AlertDialog(
+      title: Text(isNew ? 'Neues Projekt anlegen' : 'Projekt bearbeiten'),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 420,
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  controller: _nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Projektname *',
+                    prefixIcon: Icon(Icons.folder_outlined),
+                  ),
+                  validator: (v) {
+                    if (v == null || v.trim().length < 2) {
+                      return 'Mindestens 2 Zeichen erforderlich';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _descCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Beschreibung',
+                    prefixIcon: Icon(Icons.notes_rounded),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _status,
+                  decoration: const InputDecoration(
+                    labelText: 'Status',
+                    prefixIcon: Icon(Icons.flag_outlined),
+                  ),
+                  items: [
+                    for (final s in widget.statuses)
+                      DropdownMenuItem(value: s, child: Text(s)),
+                  ],
+                  onChanged: (val) {
+                    if (val == null) return;
+                    setState(() {
+                      _status = val;
+                      if (_status == 'Abgeschlossen') {
+                        _progress = 1.0;
+                        _tasksCtrl.text = '0';
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _platformCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Plattform / Bereich',
+                    hintText: 'z. B. Backend · Go',
+                    prefixIcon: Icon(Icons.layers_outlined),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _tasksCtrl,
+                  keyboardType: TextInputType.number,
+                  enabled: _status != 'Abgeschlossen',
+                  decoration: const InputDecoration(
+                    labelText: 'Offene Aufgaben',
+                    prefixIcon: Icon(Icons.task_alt_rounded),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Fortschritt'),
+                    Text(
+                      '${(_progress * 100).round()}%',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: _progress,
+                  divisions: 20,
+                  onChanged: _status == 'Abgeschlossen'
+                      ? null
+                      : (val) => setState(() => _progress = val),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Abbrechen'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(isNew ? 'Erstellen' : 'Speichern'),
+        ),
+      ],
     );
   }
 }
