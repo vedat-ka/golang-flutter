@@ -135,14 +135,17 @@ class _SettingsViewState extends State<SettingsView> {
                               title: const Text('Authentifizierung (BFF)'),
                               subtitle: Text(ApiConfig.bffModeLabel),
                             ),
-                            ListTile(
+                            const ListTile(
                               contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.devices_rounded),
-                              title: const Text('Plattform'),
+                              leading: Icon(Icons.devices_rounded),
+                              title: Text('Plattform'),
                               subtitle: Text(kIsWeb ? 'Flutter Web' : 'Android'),
                             ),
                             const SizedBox(height: 12),
-                            Row(
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 10,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 FilledButton.tonalIcon(
                                   onPressed: _checking ? null : _testConnection,
@@ -157,7 +160,6 @@ class _SettingsViewState extends State<SettingsView> {
                                       : const Icon(Icons.network_check_rounded),
                                   label: const Text('Verbindung testen'),
                                 ),
-                                const SizedBox(width: 14),
                                 if (_backendOnline != null)
                                   Chip(
                                     avatar: Icon(
