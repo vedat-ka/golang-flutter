@@ -8,3 +8,5 @@ frontend/.flutter-plugins*
 frontend/android/local.properties
 frontend/android/.gradle/
 .DS_Store
+.idea/
+*.iml
