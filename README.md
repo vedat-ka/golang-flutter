@@ -1,4 +1,4 @@
-# Go + Flutter Fullstack App Login, Anmeldung, Dashboard (BFF-Pattern, Web, Android & Docker)
+# Go + Flutter Fullstack App Login, Anmeldung, Dashboard (BFF-Pattern, Web, Android & Docker, Websocket)
 
 Vollständige Fullstack-Anwendung Login, Anmeldung, Dashboard nach dem **BFF-Pattern (Backend for Frontend)** mit **Golang Core-Backend**, **Web-BFF (`HttpOnly` Session-Cookies)**, **Mobile-BFF (Bearer-Token für Android)**, **PostgreSQL 16** und einem **Flutter Frontend** für **Web** und **Android**, komplett containerisiert mit **Docker**.
 
