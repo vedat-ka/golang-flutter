@@ -5,9 +5,30 @@ class ApiConfig {
 
   static bool get usesCookieAuth => kIsWeb;
 
-  static String get bffModeLabel => kIsWeb
-      ? 'Web-BFF (HttpOnly Session-Cookie, kein JWT im Browser)'
-      : 'Mobile-BFF (Bearer Token)';
+  static String get bffModeLabel {
+    if (kIsWeb) {
+      return 'Web-BFF (HttpOnly Session-Cookie, kein JWT im Browser)';
+    }
+    return 'Mobile-BFF (Bearer Token)';
+  }
+
+  static String get platformLabel {
+    if (kIsWeb) return 'Flutter Web';
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        return 'Android';
+      case TargetPlatform.iOS:
+        return 'iOS';
+      case TargetPlatform.windows:
+        return 'Windows Desktop';
+      case TargetPlatform.macOS:
+        return 'macOS Desktop';
+      case TargetPlatform.linux:
+        return 'Linux Desktop';
+      case TargetPlatform.fuchsia:
+        return 'Fuchsia';
+    }
+  }
 
   static String get baseUrl {
     if (_envBaseUrl.isNotEmpty) {
@@ -23,10 +44,11 @@ class ApiConfig {
       return 'http://localhost:8081/api';
     }
 
-    // Standard für Android Emulator -> Mobile-BFF auf Host Port 8082
-    // Für ein echtes Android-Gerät beim Start überschreiben:
-    // flutter run --dart-define=API_BASE_URL=http://<DEINE-PC-IP>:8082/api
-    return 'http://10.0.2.2:8082/api';
+    // Android Emulator nutzt 10.0.2.2 für den Host-PC; Desktop (Windows/macOS/Linux) nutzt localhost
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:8082/api';
+    }
+    return 'http://localhost:8082/api';
   }
 
   static String get wsUrl {

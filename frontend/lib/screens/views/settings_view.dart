@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../config/api_config.dart';
@@ -159,11 +158,11 @@ class _SettingsViewState extends State<SettingsView> {
                               title: const Text('Authentifizierung (BFF)'),
                               subtitle: Text(ApiConfig.bffModeLabel),
                             ),
-                            const ListTile(
+                            ListTile(
                               contentPadding: EdgeInsets.zero,
-                              leading: Icon(Icons.devices_rounded),
-                              title: Text('Plattform'),
-                              subtitle: Text(kIsWeb ? 'Flutter Web' : 'Android'),
+                              leading: const Icon(Icons.devices_rounded),
+                              title: const Text('Plattform'),
+                              subtitle: Text(ApiConfig.platformLabel),
                             ),
                             const SizedBox(height: 12),
                             Wrap(

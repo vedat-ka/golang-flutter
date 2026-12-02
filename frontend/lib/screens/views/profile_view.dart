@@ -410,12 +410,21 @@ class _ProfileViewState extends State<ProfileView> {
                                               size: 18,
                                             ),
                                             label: Text(
-                                              kIsWeb
+                                              kIsWeb ||
+                                                      (defaultTargetPlatform !=
+                                                              TargetPlatform
+                                                                  .android &&
+                                                          defaultTargetPlatform !=
+                                                              TargetPlatform.iOS)
                                                   ? 'Bild hochladen'
                                                   : 'Aus Galerie wählen',
                                             ),
                                           ),
-                                          if (!kIsWeb)
+                                          if (!kIsWeb &&
+                                              (defaultTargetPlatform ==
+                                                      TargetPlatform.android ||
+                                                  defaultTargetPlatform ==
+                                                      TargetPlatform.iOS))
                                             OutlinedButton.icon(
                                               onPressed: busy || _pickingImage
                                                   ? null
