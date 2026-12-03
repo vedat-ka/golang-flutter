@@ -1,7 +1,10 @@
+// Package models definiert die Datenstrukturen (DTOs) für Datenbankabfragen sowie JSON-Requests und -Responses.
 package models
 
 import "time"
 
+// User repräsentiert ein Benutzerkonto inklusive Profildaten und Base64-Profilbild.
+// Das Feld PasswordHash wird per `json:"-"` niemals in API-Antworten serialisiert.
 type User struct {
 	ID           int64      `json:"id"`
 	Name         string     `json:"name"`
@@ -20,17 +23,21 @@ type User struct {
 	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
 }
 
+// RegisterRequest beschreibt die Eingabedaten für POST /api/auth/register.
 type RegisterRequest struct {
 	Name     string `json:"name"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
+// LoginRequest beschreibt die Anmeldedaten für POST /api/auth/login.
 type LoginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
+// UpdateProfileRequest enthält die editierbaren Profilfelder für PUT /api/auth/me.
+// AvatarData ist ein Pointer, damit zwischen "nicht mitgesendet" (nil) und "Bild löschen" ("") unterschieden werden kann.
 type UpdateProfileRequest struct {
 	Name       string  `json:"name"`
 	Phone      string  `json:"phone"`
@@ -43,11 +50,13 @@ type UpdateProfileRequest struct {
 	AvatarData *string `json:"avatar_data,omitempty"`
 }
 
+// AuthResponse ist die Antwort nach erfolgreicher Registrierung oder Anmeldung mit JWT und Benutzerdaten.
 type AuthResponse struct {
 	Token string `json:"token"`
 	User  User   `json:"user"`
 }
 
+// DashboardStat repräsentiert eine einzelne KPI-Kachel in der Dashboard-Übersicht.
 type DashboardStat struct {
 	Label  string `json:"label"`
 	Value  string `json:"value"`
@@ -55,6 +64,7 @@ type DashboardStat struct {
 	Icon   string `json:"icon"`
 }
 
+// ActivityItem repräsentiert einen Eintrag in der Aktivitätenliste des Benutzers.
 type ActivityItem struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
@@ -63,6 +73,7 @@ type ActivityItem struct {
 	Status    string `json:"status"`
 }
 
+// Project repräsentiert ein mandantenisoliertes Projekt eines Benutzers.
 type Project struct {
 	ID          int64     `json:"id"`
 	Name        string    `json:"name"`
@@ -75,6 +86,7 @@ type Project struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// ProjectRequest beschreibt die Eingabedaten zum Erstellen oder Aktualisieren eines Projekts.
 type ProjectRequest struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
@@ -84,6 +96,7 @@ type ProjectRequest struct {
 	OpenTasks   int     `json:"open_tasks"`
 }
 
+// DashboardResponse fasst Benutzerprofil, mandantenspezifische Kennzahlen und Aktivitäten für GET /api/dashboard zusammen.
 type DashboardResponse struct {
 	TenantEmail string          `json:"tenant_email"`
 	User        User            `json:"user"`

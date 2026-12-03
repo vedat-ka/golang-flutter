@@ -1,3 +1,4 @@
+// Package middleware stellt HTTP-Middlewares für CORS, Request-Logging und Authentifizierung bereit.
 package middleware
 
 import (
@@ -13,14 +14,20 @@ import (
 	"golang-flutter-backend/internal/auth"
 )
 
+// contextKey ist ein eigener Typ für Schlüssel im request.Context, um Kollisionen mit anderen Paketen zu vermeiden.
 type contextKey string
 
 const (
-	UserIDKey    contextKey = "user_id"
+	// UserIDKey speichert die verifizierte Benutzer-ID im Request-Context.
+	UserIDKey contextKey = "user_id"
+	// UserEmailKey speichert die normalisierte E-Mail-Adresse des angemeldeten Benutzers im Request-Context.
 	UserEmailKey contextKey = "user_email"
+	// TokenHashKey speichert den SHA-256-Hash des aktuellen Sitzungstokens im Request-Context.
 	TokenHashKey contextKey = "token_hash"
 )
 
+// CORS setzt die Cross-Origin-Header für erlaubte Origins (kommagetrennt oder "*")
+// und beantwortet OPTIONS-Preflight-Anfragen direkt mit HTTP 204.
 func CORS(allowedOrigins string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +53,7 @@ func CORS(allowedOrigins string) func(http.Handler) http.Handler {
 	}
 }
 
+// containsOrigin prüft, ob target exakt in der kommagetrennten Liste allowed enthalten ist.
 func containsOrigin(allowed, target string) bool {
 	for _, part := range strings.Split(allowed, ",") {
 		if strings.TrimSpace(part) == target {
@@ -55,6 +63,7 @@ func containsOrigin(allowed, target string) bool {
 	return false
 }
 
+// Logger protokolliert jede HTTP-Anfrage mit Methode, Pfad und Ausführungsdauer.
 func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -63,6 +72,10 @@ func Logger(next http.Handler) http.Handler {
 	})
 }
 
+// Auth prüft bei geschützten Endpunkten das Bearer-JWT aus dem Authorization-Header
+// und verifiziert zusätzlich in PostgreSQL (user_sessions + users), dass die Sitzung aktiv,
+// nicht widerrufen, nicht abgelaufen und fest an die E-Mail-Adresse des Benutzers gebunden ist.
+// Bei Erfolg setzt die Middleware No-Cache-Header und hinterlegt UserID, UserEmail und TokenHash im Context.
 func Auth(tokens *auth.TokenManager, pool *pgxpool.Pool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,21 +130,25 @@ func Auth(tokens *auth.TokenManager, pool *pgxpool.Pool) func(http.Handler) http
 	}
 }
 
+// UserIDFromContext liest die von der Auth-Middleware gesetzte Benutzer-ID aus dem Context.
 func UserIDFromContext(ctx context.Context) (int64, bool) {
 	id, ok := ctx.Value(UserIDKey).(int64)
 	return id, ok
 }
 
+// UserEmailFromContext liest die von der Auth-Middleware gesetzte Benutzer-E-Mail aus dem Context.
 func UserEmailFromContext(ctx context.Context) (string, bool) {
 	email, ok := ctx.Value(UserEmailKey).(string)
 	return email, ok
 }
 
+// TokenHashFromContext liest den SHA-256-Hash des aktuellen Sitzungstokens aus dem Context.
 func TokenHashFromContext(ctx context.Context) (string, bool) {
 	hash, ok := ctx.Value(TokenHashKey).(string)
 	return hash, ok
 }
 
+// writeJSONError schreibt eine einheitliche JSON-Fehlermeldung ({"error": msg}) mit dem HTTP-Statuscode.
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

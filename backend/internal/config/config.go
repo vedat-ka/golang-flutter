@@ -1,3 +1,4 @@
+// Package config lädt die Laufzeitkonfiguration des Backends aus Umgebungsvariablen.
 package config
 
 import (
@@ -5,6 +6,7 @@ import (
 	"strconv"
 )
 
+// Config bündelt alle zentralen Server-, Datenbank-, JWT- und CORS-Einstellungen.
 type Config struct {
 	Port           string
 	DatabaseURL    string
@@ -13,6 +15,8 @@ type Config struct {
 	CORSOrigins    string
 }
 
+// Load liest alle Konfigurationswerte aus den Umgebungsvariablen aus
+// und fällt bei fehlenden oder ungültigen Werten auf sichere Standardwerte zurück.
 func Load() *Config {
 	expiryHours, err := strconv.Atoi(getEnv("JWT_EXPIRY_HOURS", "24"))
 	if err != nil || expiryHours <= 0 {
@@ -28,6 +32,7 @@ func Load() *Config {
 	}
 }
 
+// getEnv liefert den Wert der Umgebungsvariable key oder fallback, falls diese leer/nicht gesetzt ist.
 func getEnv(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
 		return value

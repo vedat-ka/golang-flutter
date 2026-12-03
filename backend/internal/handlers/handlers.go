@@ -1,3 +1,5 @@
+// Package handlers implementiert alle HTTP- und WebSocket-Endpunkte des Core-Backends
+// (Healthcheck, Authentifizierung, Profilverwaltung, Dashboard, Projekt-CRUD und Realtime-Socket).
 package handlers
 
 import (
@@ -30,12 +32,16 @@ const (
 	userColumns         = `id, name, email, role, avatar_data, phone, birth_date, company, address, postal_code, city, bio, created_at, last_login_at`
 )
 
+// Handler bündelt die Abhängigkeiten (Datenbankpool, JWT-TokenManager und WebSocket-Hub)
+// für alle API-Endpunkte.
 type Handler struct {
 	pool   *pgxpool.Pool
 	tokens *auth.TokenManager
 	hub    *realtime.Hub
 }
 
+// wsUpgrader wertet eingehende HTTP-Anfragen auf /api/ws zu WebSocket-Verbindungen auf.
+// CheckOrigin erlaubt alle Origins, da das Core-Backend ausschließlich intern hinter Web- und Mobile-BFF läuft.
 var wsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
@@ -44,6 +50,7 @@ var wsUpgrader = websocket.Upgrader{
 	},
 }
 
+// New erstellt eine neue Handler-Instanz mit Datenbankpool, TokenManager und Realtime-Hub.
 func New(pool *pgxpool.Pool, tokens *auth.TokenManager, hub *realtime.Hub) *Handler {
 	return &Handler{
 		pool:   pool,
@@ -52,6 +59,7 @@ func New(pool *pgxpool.Pool, tokens *auth.TokenManager, hub *realtime.Hub) *Hand
 	}
 }
 
+// scanUser liest eine einzelne PostgreSQL-Ergebniszeile (passend zu userColumns) in das User-Struct ein.
 func scanUser(row pgx.Row, u *models.User) error {
 	return row.Scan(
 		&u.ID,
@@ -71,6 +79,7 @@ func scanUser(row pgx.Row, u *models.User) error {
 	)
 }
 
+// Health beantwortet GET /api/health und prüft per Ping, ob PostgreSQL erreichbar ist.
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	if err := h.pool.Ping(r.Context()); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "Datenbank nicht erreichbar")
@@ -83,6 +92,9 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Register verarbeitet POST /api/auth/register:
+// Validiert Name, E-Mail und Passwort, hasht das Passwort mit bcrypt, legt einen neuen Benutzer
+// samt eigenem leeren Workspace an, erzeugt ein JWT mit Sitzung in user_sessions und protokolliert die Registrierung.
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	var req models.RegisterRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -158,6 +170,9 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Login verarbeitet POST /api/auth/login:
+// Prüft E-Mail und Passwort-Hash (bcrypt) gegen PostgreSQL, aktualisiert last_login_at,
+// stellt ein neues eindeutiges JWT aus, speichert die Sitzung in user_sessions und protokolliert die Anmeldung.
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var req models.LoginRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -242,6 +257,8 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Logout verarbeitet POST /api/auth/logout und widerruft ausschließlich die Sitzung des aktuellen Geräts
+// anhand des Token-Hashes (andere angemeldete Geräte desselben Benutzers bleiben aktiv).
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	tokenHash, ok := middleware.TokenHashFromContext(r.Context())
 	if !ok {
@@ -262,6 +279,9 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "abgemeldet"})
 }
 
+// LogoutAll verarbeitet POST /api/auth/logout-all:
+// Widerruft alle offenen Sitzungen des Benutzers in PostgreSQL, protokolliert das Ereignis
+// und sendet über den WebSocket-Hub sofort ein "logout_all"-Event an alle verbundenen Geräte.
 func (h *Handler) LogoutAll(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
 	if !ok {
@@ -296,6 +316,9 @@ func (h *Handler) LogoutAll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "alle_abgemeldet"})
 }
 
+// WebSocket verarbeitet GET /api/ws (geschützt durch die Auth-Middleware):
+// Führt das WebSocket-Upgrade durch, registriert die Verbindung im Realtime-Hub unter der Benutzer-ID
+// und hält den Socket über client.Run() für Live-Events offen.
 func (h *Handler) WebSocket(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
 	if !ok {
@@ -314,6 +337,7 @@ func (h *Handler) WebSocket(w http.ResponseWriter, r *http.Request) {
 	client.Run()
 }
 
+// Me verarbeitet GET /api/auth/me und liefert das aktuelle Benutzerprofil aus PostgreSQL zurück.
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.loadCurrentUser(w, r)
 	if !ok {
@@ -322,6 +346,9 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, user)
 }
 
+// UpdateProfile verarbeitet PUT /api/auth/me:
+// Validiert Profildaten sowie optional das Base64-Profilbild (PNG/JPEG/WebP, max. 2 MB),
+// speichert die Änderungen in PostgreSQL, legt einen Aktivitätseintrag an und sendet ein "profile_updated"-WebSocket-Event.
 func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
 	if !ok {
@@ -416,6 +443,7 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, user)
 }
 
+// isAllowedAvatarDataURL prüft, ob ein Base64-Data-URL-String ein erlaubtes Bildformat (PNG, JPEG, WebP) hat.
 func isAllowedAvatarDataURL(data string) bool {
 	return strings.HasPrefix(data, "data:image/png;base64,") ||
 		strings.HasPrefix(data, "data:image/jpeg;base64,") ||
@@ -423,6 +451,8 @@ func isAllowedAvatarDataURL(data string) bool {
 		strings.HasPrefix(data, "data:image/webp;base64,")
 }
 
+// Dashboard verarbeitet GET /api/dashboard und liefert mandantenisolierte Kennzahlen
+// (eigene Projekte, offene Aufgaben, eigene aktive Sitzungen, Profilstatus) sowie die letzten 10 Aktivitäten des Benutzers.
 func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.loadCurrentUser(w, r)
 	if !ok {
@@ -529,6 +559,8 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+// ListProjects verarbeitet GET /api/projects und liefert alle Projekte des angemeldeten Benutzers
+// (strikt gefiltert per user_id), sortiert nach letzter Aktualisierung.
 func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
 	if !ok {
@@ -568,6 +600,9 @@ func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// CreateProject verarbeitet POST /api/projects:
+// Validiert die Eingaben, legt ein neues Projekt für den angemeldeten Benutzer an,
+// speichert eine Aktivität und informiert alle verbundenen Geräte per "projects_updated"-WebSocket-Event.
 func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
 	if !ok {
@@ -619,6 +654,9 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, p)
 }
 
+// UpdateProject verarbeitet PUT /api/projects/{id}:
+// Aktualisiert ein Projekt ausschließlich dann, wenn es dem angemeldeten Benutzer gehört (sonst HTTP 404),
+// protokolliert die Änderung und sendet ein "projects_updated"-WebSocket-Event.
 func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
 	if !ok {
@@ -682,6 +720,9 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
+// DeleteProject verarbeitet DELETE /api/projects/{id}:
+// Löscht ein Projekt ausschließlich im Mandantenbereich des angemeldeten Benutzers (sonst HTTP 404),
+// protokolliert den Vorgang und sendet ein "projects_updated"-WebSocket-Event.
 func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
 	if !ok {
@@ -725,6 +766,8 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "gelöscht"})
 }
 
+// validateProjectRequest bereinigt und prüft Projekt-Eingaben (Name, Status, Plattform, Fortschritt, offene Aufgaben).
+// Bei Status "Abgeschlossen" werden Fortschritt automatisch auf 100 % und offene Aufgaben auf 0 gesetzt.
 func validateProjectRequest(req models.ProjectRequest) (models.ProjectRequest, string) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.Description = strings.TrimSpace(req.Description)
@@ -762,6 +805,7 @@ func validateProjectRequest(req models.ProjectRequest) (models.ProjectRequest, s
 	return req, ""
 }
 
+// recordActivity speichert einen neuen mandantenspezifischen Aktivitätseintrag in user_activities.
 func (h *Handler) recordActivity(ctx context.Context, userID int64, title, subtitle, status string) {
 	_, _ = h.pool.Exec(
 		ctx,
@@ -771,6 +815,7 @@ func (h *Handler) recordActivity(ctx context.Context, userID int64, title, subti
 	)
 }
 
+// computeProfileCompletionPercent berechnet den prozentualen Ausfüllgrad (0–100 %) anhand von 9 Profilfeldern.
 func computeProfileCompletionPercent(u models.User) int {
 	fields := []string{
 		u.Name,
@@ -792,6 +837,8 @@ func computeProfileCompletionPercent(u models.User) int {
 	return int(math.Round(float64(filled) / float64(len(fields)) * 100))
 }
 
+// formatRelativeTime formatiert einen Zeitstempel benutzerfreundlich auf Deutsch
+// ("Gerade eben", "vor X Min.", "vor X Std." oder "TT.MM.JJJJ").
 func formatRelativeTime(ts time.Time) string {
 	d := time.Since(ts)
 	if d < time.Minute {
@@ -806,6 +853,8 @@ func formatRelativeTime(ts time.Time) string {
 	return ts.Local().Format("02.01.2006")
 }
 
+// createSession speichert den SHA-256-Hash eines frisch erzeugten JWT samt User-Agent und Ablaufzeit
+// in user_sessions, sodass die Sitzung serverseitig geprüft und widerrufen werden kann.
 func (h *Handler) createSession(r *http.Request, userID int64, token string, expiresAt time.Time) error {
 	tokenHash := auth.HashToken(token)
 	userAgent := r.UserAgent()
@@ -822,6 +871,8 @@ func (h *Handler) createSession(r *http.Request, userID int64, token string, exp
 	return err
 }
 
+// loadCurrentUser lädt das vollständige Profil des aktuell authentifizierten Benutzers anhand der Context-UserID.
+// Bei fehlender Autorisierung oder Fehler wird direkt eine HTTP-Fehlerantwort geschrieben.
 func (h *Handler) loadCurrentUser(w http.ResponseWriter, r *http.Request) (models.User, bool) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
 	if !ok {
@@ -850,18 +901,21 @@ func (h *Handler) loadCurrentUser(w http.ResponseWriter, r *http.Request) (model
 	return user, true
 }
 
+// decodeJSON liest den Request-Body bis maxRequestBodyBytes (4 MB) und dekodiert ihn in dst.
 func decodeJSON(r *http.Request, dst any) error {
 	defer r.Body.Close()
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxRequestBodyBytes))
 	return dec.Decode(dst)
 }
 
+// writeJSON sendet eine UTF-8-JSON-Antwort mit dem angegebenen HTTP-Statuscode.
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
 }
 
+// writeError sendet eine standardisierte JSON-Fehlermeldung im Format {"error": message}.
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }

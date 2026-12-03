@@ -1,3 +1,4 @@
+// Package db verwaltet die PostgreSQL-Verbindung, das Datenbankschema und die Initialdaten.
 package db
 
 import (
@@ -12,6 +13,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// Connect baut einen PostgreSQL-Connection-Pool auf und prüft die Erreichbarkeit per Ping.
+// Beim Container-Start wartet die Funktion bis zu 15 Mal (je 2 Sekunden Pause), bis PostgreSQL bereit ist.
 func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	var pool *pgxpool.Pool
 	var err error
@@ -38,6 +41,9 @@ func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	return nil, fmt.Errorf("konnte keine Verbindung zur Datenbank herstellen: %w", err)
 }
 
+// Migrate legt alle benötigten Tabellen und Indizes (users, user_sessions, projects, user_activities)
+// idempotent an und ergänzt fehlende Spalten bei bestehenden Datenbanken.
+// Zusätzlich wird einmalig das Demo-Konto (demo@example.com) samt Beispielprojekten initialisiert.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	schema := `
 	CREATE TABLE IF NOT EXISTS users (
