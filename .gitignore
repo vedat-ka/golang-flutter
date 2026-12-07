@@ -11,3 +11,4 @@ frontend/android/.gradle/
 frontend/.idea
 .idea/
 *.iml
+.vscode
